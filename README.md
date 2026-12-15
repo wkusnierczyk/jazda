@@ -24,4 +24,8 @@ Timetable and real-time data come from the open data platform of Swiss public tr
 
 ## Licence
 
-Not chosen yet.
+Copyright (C) 2026 Waclaw Kusnierczyk.
+
+Jazda is free software, licensed under the [GNU Affero General Public License v3.0](LICENSE). If you run a modified version as a network service, you must offer its source to the service's users.
+
+Outside contributions are not accepted yet: the contribution terms are still to be set.

@@ -16,10 +16,11 @@
 | 2026-12-15 | Switzerland only; cross-border legs show the Swiss part and a "timetable only" note beyond |
 | 2026-12-15 | Garmin work follows the owner's garmin-playbook conventions for build, test and CI |
 | 2026-12-15 | The UX mock's direction is accepted; detailed comments on functionality, layouts and design to follow |
+| 2026-12-15 | Licence: AGPL-3.0. Open source for private use first, with commercialisation a real later option: copyleft that also covers running the backend as a network service, so nobody can build a closed competitor on it, while the owner keeps the right to offer other licences |
 
 ## Open
 
-- [ ] Licence
+- [ ] Contribution terms (a contributor licence agreement, or a DCO sign-off), set before accepting any outside code, so relicensing and commercial licences stay possible
 - [ ] Split features between the web app and the Android app
 - [ ] Read the OJP 2.0 rate limits and size the per-trip refresh interval against them
 - [ ] Check coverage of the historical actual-data archive for transfer reliability
