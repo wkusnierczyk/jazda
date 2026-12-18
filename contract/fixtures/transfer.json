@@ -1,0 +1,22 @@
+{
+  "v": 1,
+  "tripId": "t_8f2c",
+  "rev": 14,
+  "fetchedAt": 1773297060,
+  "legs": [
+    {"kind": "walk", "to": "Lindenau", "min": 9},
+    {"kind": "ride", "line": "IC 41", "dir": "Seeburg", "realtime": true,
+     "stops": [
+       {"n": "Lindenau", "pl": "7", "dep": [1773297720, 1773297840], "lat": 47.31205, "lon": 8.62417},
+       {"n": "Mühlegg", "arr": [1773299880, 1773300000], "dep": [1773300000, 1773300120], "lat": 47.18833, "lon": 8.02561},
+       {"n": "Bergdorf", "pl": "4", "arr": [1773301680, 1773301800], "lat": 47.06412, "lon": 7.71180}
+     ]},
+    {"kind": "transfer", "at": "Bergdorf", "fromPl": "4", "toPl": "11", "marginMin": 6, "heldPct": 94},
+    {"kind": "ride", "line": "RE 17", "dir": "Oberwil", "realtime": true,
+     "stops": [
+       {"n": "Bergdorf", "pl": "11", "dep": [1773302280, 1773302280], "lat": 47.06412, "lon": 7.71180},
+       {"n": "Ried", "arr": [1773302940, 1773302940], "dep": [1773303000, 1773303000], "lat": 46.99273, "lon": 7.80664},
+       {"n": "Oberwil", "pl": "2", "arr": [1773303660, 1773303660], "lat": 46.91530, "lon": 7.86022}
+     ]}
+  ]
+}

@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Jazda trip timeline, format version 1",
+  "description": "The one object every tier renders: a trip as a list of legs. Written by the backend, read by the watch app, the watch face and the companions. The field names are fixed; docs/trip-timeline.md explains each one. Rules a schema cannot say (the first and last stop of a ride, the order of times, realtime: false) are checked by tools/check-contract.mjs.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "tripId", "rev", "fetchedAt", "legs"],
+  "properties": {
+    "v": {
+      "description": "The format version. Raised by any change a reader of the previous version cannot read correctly.",
+      "const": 1
+    },
+    "tripId": {
+      "description": "The backend's id of the trip; opaque to every reader.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32
+    },
+    "rev": {
+      "description": "The revision: raised by one whenever anything but fetchedAt changes. The same tripId and rev mean the same legs.",
+      "$ref": "#/$defs/uint32safe"
+    },
+    "fetchedAt": {
+      "description": "When the backend last fetched this trip's data from open data, in Unix seconds. The watch's data age is now minus fetchedAt.",
+      "$ref": "#/$defs/time"
+    },
+    "legs": {
+      "description": "The legs in the order they are travelled, at least one of them a ride, which gives the trip its times.",
+      "type": "array",
+      "minItems": 1,
+      "contains": {"type": "object", "required": ["kind"], "properties": {"kind": {"const": "ride"}}},
+      "items": {
+        "description": "A leg is a walk, a ride or a transfer, told by kind.",
+        "type": "object",
+        "required": ["kind"],
+        "properties": {"kind": {"enum": ["walk", "ride", "transfer"]}},
+        "allOf": [
+          {"if": {"properties": {"kind": {"const": "walk"}}}, "then": {"$ref": "#/$defs/walk"}},
+          {"if": {"properties": {"kind": {"const": "ride"}}}, "then": {"$ref": "#/$defs/ride"}},
+          {"if": {"properties": {"kind": {"const": "transfer"}}}, "then": {"$ref": "#/$defs/transfer"}}
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "uint32safe": {
+      "description": "A non-negative integer that fits Monkey C's 32-bit signed Number.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647
+    },
+    "time": {
+      "description": "Unix seconds, UTC. At most 2147483647 (2038-01-19 03:14:07 UTC), so it fits Monkey C's 32-bit Number; at least 1577836800 (2020-01-01), so a zero, a relative time or milliseconds is caught.",
+      "type": "integer",
+      "minimum": 1577836800,
+      "maximum": 2147483647
+    },
+    "pair": {
+      "description": "[planned, expected], both Unix seconds. On a leg with realtime: false the expected time equals the planned one.",
+      "type": "array",
+      "prefixItems": [{"$ref": "#/$defs/time"}, {"$ref": "#/$defs/time"}],
+      "items": false,
+      "minItems": 2
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "platform": {
+      "description": "A platform, track or stand as the operator names it: 7, 11, 43/44, C.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 8
+    },
+    "walk": {
+      "description": "A walk to a stop or from the last one, timed at the user's pace.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "to", "min"],
+      "properties": {
+        "kind": {"const": "walk"},
+        "to": {"description": "Where the walk ends.", "$ref": "#/$defs/name"},
+        "min": {"description": "The walk's length in whole minutes.", "type": "integer", "minimum": 0, "maximum": 600}
+      }
+    },
+    "ride": {
+      "description": "One vehicle from boarding to alighting.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "line", "dir", "realtime", "stops"],
+      "properties": {
+        "kind": {"const": "ride"},
+        "line": {"description": "The line as signed: IC 8, S 23, Bus 512.", "type": "string", "minLength": 1, "maxLength": 16},
+        "dir": {"description": "The direction shown on the vehicle.", "$ref": "#/$defs/name"},
+        "realtime": {"description": "false when the operator publishes no live data for this leg: the UI says so rather than imply punctuality.", "type": "boolean"},
+        "cancelled": {"description": "Present, and true, only when the whole ride is cancelled.", "const": true},
+        "stops": {
+          "description": "From the boarding stop to the alighting stop, in order, the stops between included.",
+          "type": "array",
+          "minItems": 2,
+          "items": {"$ref": "#/$defs/stop"}
+        }
+      }
+    },
+    "stop": {
+      "description": "A stop of a ride. The boarding stop has dep, the alighting stop arr, a stop between both.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["n"],
+      "anyOf": [{"required": ["arr"]}, {"required": ["dep"]}],
+      "properties": {
+        "n": {"description": "The stop's name.", "$ref": "#/$defs/name"},
+        "pl": {"description": "The platform, when known.", "$ref": "#/$defs/platform"},
+        "arr": {"description": "Arrival, [planned, expected].", "$ref": "#/$defs/pair"},
+        "dep": {"description": "Departure, [planned, expected].", "$ref": "#/$defs/pair"},
+        "lat": {"description": "Latitude in degrees, at most 5 decimals.", "type": "number", "minimum": -90, "maximum": 90},
+        "lon": {"description": "Longitude in degrees, at most 5 decimals.", "type": "number", "minimum": -180, "maximum": 180},
+        "cancelled": {"description": "Present, and true, only when the vehicle no longer serves this stop.", "const": true}
+      },
+      "dependentRequired": {"lat": ["lon"], "lon": ["lat"]}
+    },
+    "transfer": {
+      "description": "The change between the ride before it and the ride after it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "at", "marginMin"],
+      "properties": {
+        "kind": {"const": "transfer"},
+        "at": {"description": "The stop where the ride before ends.", "$ref": "#/$defs/name"},
+        "fromPl": {"description": "The platform of arrival, when known.", "$ref": "#/$defs/platform"},
+        "toPl": {"description": "The platform of departure, when known.", "$ref": "#/$defs/platform"},
+        "marginMin": {"description": "Minutes to spare: the expected departure after less the expected arrival before, less the walk between them at the user's pace, rounded down; never more than the gap itself, and negative when the transfer is missed.", "type": "integer", "minimum": -1440, "maximum": 1440},
+        "heldPct": {"description": "How often this transfer held over recent days, from historical arrival data; absent when there is no history.", "type": "integer", "minimum": 0, "maximum": 100}
+      }
+    }
+  }
+}

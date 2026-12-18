@@ -76,8 +76,8 @@ Heavy and network-bound work runs in the backend; anything that must change ever
 | Computation | Runs on | Why there |
 | --- | --- | --- |
 | Trip search and re-planning | Backend (OJP) | Needs the network and the API key |
-| XML to compact JSON, delta by `rev` | Backend | Keeps watch payloads small enough for its memory |
-| Transfer margin with personal pace | Backend, re-checked on the watch | Backend alerts on it; watch recomputes as times shift |
+| XML to compact JSON ([`trip-timeline.md`](trip-timeline.md); deltas by `rev`: #37) | Backend | Keeps watch payloads small enough for its memory |
+| Transfer margin with personal pace (`marginMin`) | Backend | Backend alerts on it and sends it in the timeline; the watch reads it, since new expected times only come from the backend, with a new margin |
 | Transfer reliability (`heldPct`) | Backend, nightly batch | Needs historical arrival data |
 | Phase, next stop, ETA, countdowns | Watch, every minute or second | Must work offline and cost no network |
 | Position along the line | Watch app (GPS) | Snap the fix to the leg's stop sequence; fall back to time interpolation in tunnels |
