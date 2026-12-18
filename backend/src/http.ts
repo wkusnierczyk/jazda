@@ -95,15 +95,17 @@ export function stringField(body: Record<string, unknown>, name: string): string
 }
 
 /**
- * An optional device label: trimmed, 1 to `LABEL_MAX_LENGTH` characters, no
- * control characters; `fallback` when absent.
+ * An optional device label: trimmed, 1 to `LABEL_MAX_LENGTH` UTF-16 code
+ * units, no control or format characters; `fallback` when absent.
  */
 export function labelField(body: Record<string, unknown>, fallback: string): string {
   const value = body["label"];
   if (value === undefined) return fallback;
   if (typeof value !== "string") throw badRequest("label must be a string");
   const label = value.trim();
-  if (label.length === 0 || label.length > LABEL_MAX_LENGTH || /\p{Cc}/u.test(label)) {
+  // Control and format characters (bidi overrides, zero-width marks) could
+  // make one label pass for another, or show as junk in a watch font.
+  if (label.length === 0 || label.length > LABEL_MAX_LENGTH || /[\p{Cc}\p{Cf}]/u.test(label)) {
     throw badRequest(`label must be 1 to ${String(LABEL_MAX_LENGTH)} printable characters`);
   }
   return label;
@@ -119,7 +121,33 @@ export function bearerToken(request: Request): string | null {
 
 /** The client's address as Cloudflare sees it; the same placeholder for all when absent (local runs). */
 export function clientAddress(request: Request): string {
-  return request.headers.get("cf-connecting-ip") ?? "unknown";
+  return addressBucket(request.headers.get("cf-connecting-ip") ?? "unknown");
+}
+
+/**
+ * What the per-address limits count: an IPv4 address as it is, an IPv6
+ * address as its /64, since one IPv6 host usually holds a whole /64. An
+ * IPv4-mapped IPv6 address counts as its IPv4 address.
+ */
+export function addressBucket(address: string): string {
+  if (!address.includes(":")) return address;
+  const lower = address.toLowerCase().replace(/%.*$/, "");
+  const mapped = /^(?:(?:0{1,4}:){5}|::(?:0{1,4}:)?)ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(lower);
+  if (mapped?.[1] !== undefined) return mapped[1];
+  const [head = "", tail] = lower.split("::", 2);
+  const left = head === "" ? [] : head.split(":");
+  const right = tail === undefined || tail === "" ? [] : tail.split(":");
+  const groups =
+    tail === undefined
+      ? left
+      : [
+          ...left,
+          ...Array<string>(Math.max(0, 8 - left.length - right.length)).fill("0"),
+          ...right,
+        ];
+  const prefix = groups.slice(0, 4).map((group) => (parseInt(group, 16) || 0).toString(16));
+  while (prefix.length < 4) prefix.push("0");
+  return `${prefix.join(":")}::/64`;
 }
 
 export function isoTime(ms: number): string {

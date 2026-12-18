@@ -34,7 +34,7 @@ A **device** is one installation that holds a token: a watch app, a web app in o
 |:--|:--|
 | `id` | 22 characters, base64url; never reused |
 | `kind` | `watch-app` or `web-app`; more kinds are added, none renamed |
-| `label` | What the device called itself when it paired: 1 to 40 characters, no control characters |
+| `label` | What the device called itself when it paired: 1 to 40 UTF-16 code units, no control or format characters (no bidi overrides or zero-width marks) |
 | `createdAt` | When it paired |
 | `lastSeenAt` | When it last made an authenticated request, to the minute; `null` until it has |
 
@@ -51,7 +51,7 @@ Only `watch-app` pairs today.
 
 ## Pairing
 
-The watch shows a code; a companion submits it; the backend gives each of them its own token. The watch's token goes only to the watch, which collects it with a claim secret it got together with the code and never shows. Someone who reads the code over the watch owner's shoulder can at most redeem it first: they then hold a companion token of their own, the owner's attempt fails with `404`, and the watch shows the label of the companion it joined; the watch's token never reaches them.
+The watch shows a code; a companion submits it; the backend gives each of them its own token. The watch's token goes only to the watch, which collects it with a claim secret it got together with the code and never shows. Someone who reads the code over the watch owner's shoulder can at most redeem it first: they then hold a companion token of their own, and the watch joins their user, but the watch's token never reaches them. The owner's signal is their own redemption failing with `404` for a code the watch still shows or has just shown: the companion then says so, and the owner unpairs the watch from the watch itself (`DELETE /api/devices/{id}` with the watch's own token) and pairs again. The companion label the watch shows (`pairedWith`) is no proof: the redeeming companion chooses it.
 
 ```mermaid
 sequenceDiagram
@@ -71,7 +71,7 @@ sequenceDiagram
     B-->>W: 200 {status: "paired", device, token, pairedWith}
 ```
 
-A code is six characters from `23456789ABCDEFGHJKMNPQRSTVWXYZ` (no `0`, `1`, `I`, `L`, `O` or `U`), drawn uniformly: 729 million codes. It lives 5 minutes and is redeemed once. After redemption the watch has 5 minutes to claim its token. A claim can be repeated within those 5 minutes, so an answer lost on its way to the watch can be asked for again; each repeat gives the watch a new token and retires the one before.
+A code is six characters from `23456789ABCDEFGHJKMNPQRSTVWXYZ` (no `0`, `1`, `I`, `L`, `O` or `U`), drawn uniformly: 729 million codes. It lives 5 minutes and is redeemed once. After redemption the watch has 5 minutes to claim its token. A claim can be repeated within those 5 minutes, so an answer lost on its way to the watch can be asked for again; each repeat gives the watch a new token and retires the one before. So the watch never has two claims in flight: it sends the next poll only after the answer to the last, stops polling at the first `paired` answer, and if it ever claims again keeps only the token of the latest answer.
 
 ### `POST /api/pairings`
 
@@ -94,7 +94,7 @@ The watch app asks for a code. No token.
 }
 ```
 
-The watch shows `code` and keeps `claimSecret` to itself. `429` past 10 requests in 10 minutes from one address; `503` when 1,000 pairings are in flight.
+The watch shows `code` and keeps `claimSecret` to itself. `429` past 10 requests in 10 minutes from one address; `503` when 1,000 pairings are in flight, which no one address can reach alone (an IPv6 /64 counts as one address).
 
 ### `POST /api/pairings/redeem`
 
@@ -122,7 +122,7 @@ The watch is listed among the devices once it has claimed its token, not before.
 
 ### `POST /api/pairings/claim`
 
-The watch polls, every `pollSeconds`, with its claim secret in the body. No token.
+The watch polls with its claim secret in the body, `pollSeconds` after the answer to its last poll, never with two polls in flight (a repeated successful claim retires the token the one before gave). No token.
 
 ```json
 { "claimSecret": "<43 characters>" }
@@ -140,7 +140,7 @@ The watch polls, every `pollSeconds`, with its claim secret in the body. No toke
   }
   ```
 
-  The watch keeps `token` and shows `pairedWith`, so its owner sees which companion it joined.
+  The watch keeps `token` and stops polling. `pairedWith` is the label the redeeming companion gave itself, for display only: it proves nothing about who that is.
 
 - `404` when the pairing is unknown or over: the code expired unredeemed, the claim window passed, the watch was revoked in between, or the user's last device was, which ends the user and every watch it had enrolled. The watch asks for a new code.
 - `400` for a malformed claim secret; `429` past 150 polls in 10 minutes from one address.
@@ -176,7 +176,7 @@ Revokes a device of the caller's user, the caller itself included: its token sto
 
 The per-token limit is provisional: it is sized for the watch app's poll every 30 to 60 s and the face's every 5 minutes, and is to be set against the open data rate limits by #12 (`TOKEN_LIMIT` in `backend/src/config.ts`). It caps what one leaked or runaway token can cost; the open data quota itself is protected by the backend fetching per trip, not per request (#22).
 
-Client addresses are the ones Cloudflare reports. Many phones can share one address behind a carrier's NAT, so the per-address limits are set well above what one person pairing needs.
+Client addresses are the ones Cloudflare reports. An IPv4 address counts as it is; an IPv6 address counts as its /64, since one host usually holds a whole /64, and an IPv4-mapped IPv6 address as its IPv4 address. Many phones can share one IPv4 address behind a carrier's NAT, so the per-address limits are set well above what one person pairing needs.
 
 ## Storage
 

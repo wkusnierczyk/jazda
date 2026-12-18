@@ -67,7 +67,14 @@ describe("POST /api/pairings", () => {
   });
 
   it("refuses a label that is empty, too long or not printable", async () => {
-    for (const label of ["  ", "x".repeat(41), "Sample\nwatch", 7]) {
+    for (const label of [
+      "  ",
+      "x".repeat(41),
+      "Sample\nwatch",
+      "Sample\u202ewatch",
+      "Sample\u200bwatch",
+      7,
+    ]) {
       const response = await call("/api/pairings", { body: { kind: "watch-app", label } });
       expect(response.status).toBe(400);
     }
@@ -142,6 +149,18 @@ describe("POST /api/pairings", () => {
     await createPairing(address);
   });
 
+  it("counts the addresses of one IPv6 /64 together", async () => {
+    for (let i = 0; i < PAIRING_CREATE_LIMIT.requests; i++) {
+      await createPairing(`2001:db8:5:6::${String(i + 1)}`);
+    }
+    const refused = await call("/api/pairings", {
+      body: { kind: "watch-app" },
+      address: "2001:db8:5:6:ffff::1",
+    });
+    expect(refused.status).toBe(429);
+    await createPairing("2001:db8:5:7::1");
+  });
+
   it("answers only POST", async () => {
     const response = await call("/api/pairings");
     expect(response.status).toBe(405);
@@ -205,9 +224,10 @@ describe("the claim flow", () => {
     // The owner's own redemption fails, which tells them something is wrong.
     const owner = await redeem(pairing.code);
     expect(owner.status).toBe(404);
-    // And the watch shows whose companion it joined.
+    // That failure is the owner's signal: the label the watch shows is the
+    // onlooker's to choose, so it proves nothing.
     const watch: Claimed = await (await claim(pairing.claimSecret)).json();
-    expect(watch.pairedWith).toBe("Sample laptop");
+    expect(watch.status).toBe("paired");
   });
 
   it("accepts a code typed in lower case with a hyphen", async () => {
@@ -366,6 +386,34 @@ describe("the claim flow", () => {
     expect((await pending).status).toBe(401);
     // The code was never used: the owner can still redeem it.
     expect((await redeem(pairing.code)).status).toBe(201);
+  });
+
+  it("ends the pairing when the enrollment is refused after the code was reserved", async () => {
+    const { companion } = await pairNewUser();
+    const userId = companion.token.split(".")[1] ?? "";
+    const pairing = await createPairing();
+    // The handler's steps, with the companion revoked between the first two.
+    const reserved = await pairingsObject().redeem(
+      pairing.code,
+      userId,
+      "Sample laptop",
+      freshAddress(),
+    );
+    if (reserved.status !== "redeemed") throw new Error(reserved.status);
+    const stub = env.USERS.get(env.USERS.idFromName(userId));
+    const enrolled = await stub.enroll(
+      {
+        deviceId: reserved.deviceId,
+        kind: reserved.kind,
+        label: reserved.label,
+        expiresAt: reserved.expiresAt,
+      },
+      await sha256(`${companion.token}x`),
+    );
+    expect(enrolled).toBe(false);
+    await pairingsObject().cancel(pairing.code);
+    expect((await claim(pairing.claimSecret)).status).toBe(404);
+    expect((await redeem(pairing.code)).status).toBe(404);
   });
 
   it("refuses to enroll for a companion token that no longer stands", async () => {
