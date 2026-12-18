@@ -1,8 +1,8 @@
 import { env } from "cloudflare:workers";
-import { reset, runInDurableObject } from "cloudflare:test";
+import { reset, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { budget } from "../src/budget";
-import { MAX_TRIPS, OJP_BUDGET, TRIP_GRACE_MS } from "../src/config";
+import { MAX_TRIPS, OJP_BUDGET, TRIP_GRACE_MS, TRIP_KEEP_MAX_MS } from "../src/config";
 import type { Timeline } from "../src/timeline";
 import { trips } from "../src/trip";
 import type { TripSummary } from "../src/user";
@@ -70,6 +70,13 @@ async function userWithTrip(active = true): Promise<{
   return { companion: companion.token, watch: watch.token, created };
 }
 
+/** The watch's read answers that no trip is active: a 200, not an error status. */
+async function expectNoTrip(token: string): Promise<void> {
+  const response = await call("/api/trips/active", { token });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ timeline: null });
+}
+
 async function alarmOf(tripId: string): Promise<number | null> {
   return runInDurableObject(trips(env, tripId), (_instance, state) => state.storage.getAlarm());
 }
@@ -116,7 +123,7 @@ describe("POST /api/trips", () => {
   it("stores a trip that is not active", async () => {
     const { companion, created } = await userWithTrip(false);
     expect(created.trip.active).toBe(false);
-    expect((await call("/api/trips/active", { token: companion })).status).toBe(204);
+    await expectNoTrip(companion);
   });
 
   it("answers 404 when the connection is no longer offered", async () => {
@@ -148,7 +155,17 @@ describe("POST /api/trips", () => {
   it("refuses what is not a connection's ref", async () => {
     const { companion } = await pairNewUser();
     answerOjp(() => xmlResponse(recording("transfer")));
-    for (const ref of [undefined, 7, "", "not a ref", btoa('{"v":1}'), "a".repeat(800)]) {
+    // A ref of the right shape whose time no request can carry.
+    const farOff = btoa(
+      JSON.stringify({
+        v: 1,
+        from: "sample:1101",
+        to: "sample:1105",
+        at: Number.MAX_SAFE_INTEGER,
+        key: "0".repeat(32),
+      }),
+    ).replace(/=+$/, "");
+    for (const ref of [undefined, 7, "", "not a ref", btoa('{"v":1}'), "a".repeat(800), farOff]) {
       const response = await call("/api/trips", { token: companion.token, body: { ref } });
       expect(response.status).toBe(400);
     }
@@ -198,30 +215,34 @@ describe("POST /api/trips", () => {
 });
 
 describe("GET /api/trips/active", () => {
-  it("serves the stored timeline to the watch, without calling open data", async () => {
+  it("serves the stored timeline and the next refresh, without calling open data", async () => {
     const { watch, created } = await userWithTrip();
     answerOjp(() => xmlResponse(recording("transfer")));
     for (let i = 0; i < 3; i++) {
+      vi.setSystemTime(Date.parse(NOW) + i * 20_000);
       const response = await call("/api/trips/active", { token: watch });
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toBe("application/json");
       expect(response.headers.get("cache-control")).toBe("no-store");
-      expect(await response.json()).toEqual(created.timeline);
+      // The next refresh, a minute after the search as the first ride runs late; reads never
+      // move it.
+      expect(await response.json()).toEqual({
+        timeline: created.timeline,
+        refreshAt: shifted("2026-03-12T06:32:00Z") / 1000,
+      });
     }
     expect(sent).toHaveLength(0);
   });
 
-  it("answers 204 when no trip is active", async () => {
+  it("answers 200 with no trip when none is active", async () => {
     const { watch } = await pairNewUser();
-    const response = await call("/api/trips/active", { token: watch.token });
-    expect(response.status).toBe(204);
-    expect(await response.text()).toBe("");
+    await expectNoTrip(watch.token);
   });
 
-  it("answers 204 once the active trip has ended", async () => {
+  it("answers 200 with no trip once the active trip has ended", async () => {
     const { watch, companion } = await userWithTrip();
     vi.setSystemTime(shifted("2026-03-12T08:21:00Z") + TRIP_GRACE_MS);
-    expect((await call("/api/trips/active", { token: watch })).status).toBe(204);
+    await expectNoTrip(watch);
     const listed = await call("/api/trips", { token: companion });
     expect(await listed.json()).toEqual({ trips: [] });
   });
@@ -289,14 +310,14 @@ describe("PUT and DELETE /api/trips/active", () => {
     expect(await alarmOf(first.trip.id)).toBe(firstEnd);
     expect(await alarmOf(second.trip.id)).toBeLessThan(secondEnd);
     const active = await call("/api/trips/active", { token: companion.token });
-    expect((await active.json<Timeline>()).tripId).toBe(second.trip.id);
+    expect((await active.json<{ timeline: Timeline }>()).timeline.tripId).toBe(second.trip.id);
   });
 
   it("leaves no trip active", async () => {
     const { companion, watch, created } = await userWithTrip();
     const response = await call("/api/trips/active", { token: companion, method: "DELETE" });
     expect(response.status).toBe(204);
-    expect((await call("/api/trips/active", { token: watch })).status).toBe(204);
+    await expectNoTrip(watch);
     expect(await alarmOf(created.trip.id)).toBe(shifted("2026-03-12T08:21:00Z") + TRIP_GRACE_MS);
     const cleared = await call("/api/trips/active", {
       token: companion,
@@ -334,6 +355,43 @@ describe("PUT and DELETE /api/trips/active", () => {
   });
 });
 
+describe("the listing", () => {
+  it("is dropped by the user's own alarm, even if the trip never says it ended", async () => {
+    const { companion, created } = await userWithTrip();
+    const userId = companion.split(".")[1] ?? "";
+    const user = env.USERS.get(env.USERS.idFromName(userId));
+    const keepUntil = shifted("2026-03-12T08:21:00Z") + TRIP_KEEP_MAX_MS;
+    expect(await runInDurableObject(user, (_i, state) => state.storage.getAlarm())).toBe(keepUntil);
+    // The trip's object is gone without a word to the user.
+    await runInDurableObject(trips(env, created.trip.id), async (_i, state) => {
+      await state.storage.deleteAlarm();
+      await state.storage.deleteAll();
+    });
+    vi.setSystemTime(keepUntil);
+    expect(await runDurableObjectAlarm(user)).toBe(true);
+    const left = await runInDurableObject(user, (_i, state) =>
+      state.storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM trips").one().n,
+    );
+    expect(left).toBe(0);
+    expect(await runInDurableObject(user, (_i, state) => state.storage.getAlarm())).toBeNull();
+  });
+});
+
+describe("activation from requests at once", () => {
+  it("ignores a change older than one the trip has seen", async () => {
+    const { companion, created } = await userWithTrip();
+    const userId = companion.split(".")[1] ?? "";
+    const trip = trips(env, created.trip.id);
+    const end = shifted("2026-03-12T08:21:00Z") + TRIP_GRACE_MS;
+    // A later request stopped the monitor; an earlier one's start arrives after it.
+    expect(await trip.setActive(userId, false, 5)).toBe(true);
+    expect(await trip.setActive(userId, true, 4)).toBe(true);
+    expect(await alarmOf(created.trip.id)).toBe(end);
+    expect(await trip.setActive(userId, true, 6)).toBe(true);
+    expect(await alarmOf(created.trip.id)).toBeLessThan(end);
+  });
+});
+
 describe("DELETE /api/trips/{id}", () => {
   it("deletes the trip and everything stored for it", async () => {
     const { companion, watch, created } = await userWithTrip();
@@ -342,7 +400,7 @@ describe("DELETE /api/trips/{id}", () => {
     const response = await call(`/api/trips/${id}`, { token: companion, method: "DELETE" });
     expect(response.status).toBe(204);
     expect((await call(`/api/trips/${id}`, { token: companion })).status).toBe(404);
-    expect((await call("/api/trips/active", { token: watch })).status).toBe(204);
+    await expectNoTrip(watch);
     expect(await (await call("/api/trips", { token: companion })).json()).toEqual({ trips: [] });
     expect(await alarmOf(id)).toBeNull();
     const tables = await runInDurableObject(trips(env, id), (_instance, state) =>

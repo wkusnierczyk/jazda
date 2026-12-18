@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { reset, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { budget } from "../src/budget";
+import { Budget, budget } from "../src/budget";
 import { OJP_BUDGET, REFRESH, REFRESH_BACKOFF, TRIP_GRACE_MS } from "../src/config";
 import type { Ride, Timeline } from "../src/timeline";
 import { trips } from "../src/trip";
@@ -73,10 +73,20 @@ async function runAlarm(tripId: string, clock: string, answer: () => Response): 
   expect(await runDurableObjectAlarm(trips(env, tripId))).toBe(true);
 }
 
-async function active(token: string): Promise<Timeline> {
+interface Read {
+  timeline: Timeline;
+  refreshAt?: number;
+}
+
+/** The watch's read of the active trip. */
+async function read(token: string): Promise<Read> {
   const response = await call("/api/trips/active", { token });
   expect(response.status).toBe(200);
   return response.json();
+}
+
+async function active(token: string): Promise<Timeline> {
+  return (await read(token)).timeline;
 }
 
 /** The refine answer with the first ride's live times `minutes` later than recorded. */
@@ -142,6 +152,64 @@ describe("the monitor's refresh", () => {
     // The next refresh confirms it, with nothing new: back to routine.
     await runAlarm(trip.id, "08:03", () => xmlResponse(platform));
     expect(await alarmOf(trip.id)).toBe(at("08:05"));
+  });
+
+  it("tells the watch when the next refresh is due, as the alarm is set", async () => {
+    vi.setSystemTime(at("03:00"));
+    const { trip, watch } = await storedTrip();
+    // Before the monitored span: its start, an hour before the first departure.
+    expect((await read(watch)).refreshAt).toBe(at("05:44") / 1000);
+    // Stretched by a backoff.
+    await runAlarm(trip.id, "06:32", () => new Response("down", { status: 503 }));
+    expect((await read(watch)).refreshAt).toBe((at("06:32") + REFRESH_BACKOFF.base) / 1000);
+    // None once the trip has arrived, nor for a trip not active.
+    await runAlarm(trip.id, "08:21", () => xmlResponse(recording("refine/transfer")));
+    expect((await read(watch)).refreshAt).toBeUndefined();
+  });
+
+  it("carries a cancelled trip into its rides, and acts on it within a minute", async () => {
+    const { trip, watch, timeline } = await storedTrip();
+    await runAlarm(trip.id, "08:00", () => xmlResponse(recording("refine/transfer")));
+    const cancelled = recording("refine/transfer").replace(
+      "</Trip>",
+      "  <Cancelled>true</Cancelled>\n          </Trip>",
+    );
+    await runAlarm(trip.id, "08:02", () => xmlResponse(cancelled));
+    const refreshed = await active(watch);
+    expect(refreshed.rev).toBe(timeline.rev + 1);
+    expect(refreshed.legs.filter((leg) => leg.kind === "ride").map((ride) => ride.cancelled)).toEqual(
+      [true, true],
+    );
+    expect(await alarmOf(trip.id)).toBe(at("08:03"));
+  });
+
+  it("acts within a minute on a trip OJP marks infeasible, which the timeline cannot carry", async () => {
+    const { trip, watch, timeline } = await storedTrip();
+    await runAlarm(trip.id, "08:00", () => xmlResponse(recording("refine/transfer")));
+    const infeasible = recording("refine/transfer").replace(
+      "</Trip>",
+      "  <Infeasible>true</Infeasible>\n          </Trip>",
+    );
+    await runAlarm(trip.id, "08:02", () => xmlResponse(infeasible));
+    expect((await active(watch)).rev).toBe(timeline.rev);
+    expect(await alarmOf(trip.id)).toBe(at("08:03"));
+    // Still infeasible: nothing new, back to routine.
+    await runAlarm(trip.id, "08:03", () => xmlResponse(infeasible));
+    expect(await alarmOf(trip.id)).toBe(at("08:05"));
+  });
+
+  it("counts the minute between calls from the call, after a slow budget", async () => {
+    const { trip } = await storedTrip();
+    const spy = vi.spyOn(Budget.prototype, "take");
+    spy.mockImplementation(function (this: Budget, kind) {
+      // The budget answers 10 seconds late.
+      vi.setSystemTime(Date.now() + 10_000);
+      spy.mockRestore();
+      return this.take(kind);
+    });
+    await runAlarm(trip.id, "06:32", () => xmlResponse(recording("refine/transfer")));
+    expect(sent).toHaveLength(1);
+    expect(await alarmOf(trip.id)).toBe(at("06:33") + 10_000);
   });
 
   it("never calls OJP twice within a minute, however often the alarm runs", async () => {
@@ -230,7 +298,9 @@ describe("the monitor's refresh", () => {
     vi.setSystemTime(at("08:21") + TRIP_GRACE_MS);
     expect(await runDurableObjectAlarm(trips(env, trip.id))).toBe(true);
     expect(await alarmOf(trip.id)).toBeNull();
-    expect((await call("/api/trips/active", { token: watch })).status).toBe(204);
+    expect(await (await call("/api/trips/active", { token: watch })).json()).toEqual({
+      timeline: null,
+    });
     expect(await (await call("/api/trips", { token: companion })).json()).toEqual({ trips: [] });
   });
 

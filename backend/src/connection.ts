@@ -21,6 +21,10 @@ export interface ConnectionRef {
 
 const REF_VERSION = 1;
 
+/** The contract's first and last time (contract/timeline.schema.json, `time`), Unix seconds. */
+const TIME_MIN = 1577836800;
+const TIME_MAX = 2147483647;
+
 /** The rides of a trip as a key: what finds the same vehicles in a later answer. */
 export async function connectionKey(trip: OjpTrip): Promise<string> {
   const rides = trip.legs.flatMap((leg) => {
@@ -78,6 +82,8 @@ export function decodeRef(ref: string): ConnectionRef | null {
     !stopRefPattern.test(to) ||
     typeof at !== "number" ||
     !Number.isSafeInteger(at) ||
+    at < TIME_MIN ||
+    at > TIME_MAX ||
     typeof key !== "string" ||
     !/^[0-9a-f]{32}$/.test(key)
   ) {

@@ -45,19 +45,27 @@ const SCHEMA = [
 
 /**
  * The trips stored for the user, at most `MAX_TRIPS`, and at most one of them
- * active. Its own statement, run on every object that has devices, so an
- * object created before trips existed gains the table.
+ * active; and the activation generation, raised by each change of the active
+ * trip, which orders the changes the trips' monitors are told of. Statements
+ * of their own, run on every object that has devices, so an object created
+ * before trips existed gains the tables.
  */
-const TRIPS_SCHEMA = `CREATE TABLE IF NOT EXISTS trips (
-  id TEXT PRIMARY KEY,
-  from_name TEXT NOT NULL,
-  to_name TEXT NOT NULL,
-  departs_at INTEGER NOT NULL,
-  arrives_at INTEGER NOT NULL,
-  keep_until INTEGER NOT NULL,
-  created_at INTEGER NOT NULL,
-  active INTEGER NOT NULL
-)`;
+const TRIPS_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS trips (
+    id TEXT PRIMARY KEY,
+    from_name TEXT NOT NULL,
+    to_name TEXT NOT NULL,
+    departs_at INTEGER NOT NULL,
+    arrives_at INTEGER NOT NULL,
+    keep_until INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    active INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS activation (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    gen INTEGER NOT NULL
+  )`,
+];
 
 interface TripRow extends Record<string, SqlStorageValue> {
   id: string;
@@ -103,12 +111,12 @@ function toSummary(row: TripRow): TripSummary {
 const TRIP_COLUMNS = "id, from_name, to_name, departs_at, arrives_at, active";
 
 export type AddTrip =
-  | { status: "added"; trip: TripSummary; previousActive: string | null }
+  | { status: "added"; trip: TripSummary; previousActive: string | null; gen: number }
   | { status: "full" }
   | { status: "gone" };
 
 export type ActivateTrip =
-  | { status: "ok"; trip: TripSummary | null; previousActive: string | null }
+  | { status: "ok"; trip: TripSummary | null; previousActive: string | null; gen: number }
   | { status: "not-found" };
 
 interface DeviceRow extends Record<string, SqlStorageValue> {
@@ -175,7 +183,7 @@ export class User extends DurableObject<Env> {
         this.sql
           .exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'devices'")
           .toArray().length > 0;
-      if (this.schemaReady) this.sql.exec(TRIPS_SCHEMA);
+      if (this.schemaReady) for (const statement of TRIPS_SCHEMA) this.sql.exec(statement);
     }
     return this.schemaReady;
   }
@@ -187,7 +195,7 @@ export class User extends DurableObject<Env> {
   start(companion: NewCompanion, watch: Enrollment): Device {
     const now = Date.now();
     if (!this.hasSchema()) {
-      for (const statement of [...SCHEMA, TRIPS_SCHEMA]) this.sql.exec(statement);
+      for (const statement of [...SCHEMA, ...TRIPS_SCHEMA]) this.sql.exec(statement);
       this.schemaReady = true;
     }
     return this.ctx.storage.transactionSync(() => {
@@ -292,12 +300,13 @@ export class User extends DurableObject<Env> {
   /**
    * Lists a new trip, made active when `active` is set, unless the user
    * already has `MAX_TRIPS`. `previousActive` is the trip that was active
-   * before, whose monitor the caller stops. `gone` when the user was deleted.
+   * before, whose monitor the caller stops; `gen` the activation generation
+   * the caller tells both monitors. `gone` when the user was deleted.
    */
-  addTrip(trip: NewTrip, active: boolean): AddTrip {
+  async addTrip(trip: NewTrip, active: boolean): Promise<AddTrip> {
     if (!this.hasSchema()) return { status: "gone" };
     const now = Date.now();
-    return this.ctx.storage.transactionSync(() => {
+    const result = this.ctx.storage.transactionSync((): AddTrip => {
       this.pruneTrips(now);
       const count = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM trips").one().n;
       if (count >= MAX_TRIPS) return { status: "full" };
@@ -316,8 +325,35 @@ export class User extends DurableObject<Env> {
       );
       const row = this.findTrip(trip.id);
       if (!row) throw new Error("trip not stored");
-      return { status: "added", trip: toSummary(row), previousActive };
+      const gen = active ? this.nextGen() : this.currentGen();
+      return { status: "added", trip: toSummary(row), previousActive, gen };
     });
+    if (result.status === "added") await this.scheduleExpiry();
+    return result;
+  }
+
+  /**
+   * Drops the listings kept past their trip's latest end, even for a user who
+   * makes no request: a listing names stops and times, and is never kept past
+   * its trip, whether or not the trip's object could say it ended.
+   */
+  override async alarm(): Promise<void> {
+    if (!this.hasSchema()) return;
+    this.pruneTrips(Date.now());
+    await this.scheduleExpiry();
+  }
+
+  /** Sets the alarm for the listing that expires first, or clears it when none is left. */
+  private async scheduleExpiry(): Promise<void> {
+    const next = this.sql
+      .exec<{ at: number | null }>("SELECT min(keep_until) AS at FROM trips")
+      .one().at;
+    const current = await this.ctx.storage.getAlarm();
+    if (next === null) {
+      if (current !== null) await this.ctx.storage.deleteAlarm();
+    } else if (current !== next) {
+      await this.ctx.storage.setAlarm(next);
+    }
   }
 
   /** The user's trips, by planned departure. */
@@ -348,7 +384,8 @@ export class User extends DurableObject<Env> {
       this.pruneTrips(now);
       if (tripId !== null && !this.findTrip(tripId)) return { status: "not-found" };
       const before = this.clearActive();
-      if (tripId === null) return { status: "ok", trip: null, previousActive: before };
+      const gen = this.nextGen();
+      if (tripId === null) return { status: "ok", trip: null, previousActive: before, gen };
       this.sql.exec("UPDATE trips SET active = 1 WHERE id = ?", tripId);
       const row = this.findTrip(tripId);
       if (!row) throw new Error("trip not stored");
@@ -356,6 +393,7 @@ export class User extends DurableObject<Env> {
         status: "ok",
         trip: toSummary(row),
         previousActive: before === tripId ? null : before,
+        gen,
       };
     });
   }
@@ -404,8 +442,26 @@ export class User extends DurableObject<Env> {
       .toArray()
       .map((row) => row.id);
     this.schemaReady = false;
+    await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     return trips;
+  }
+
+  private currentGen(): number {
+    return (
+      this.sql.exec<{ gen: number }>("SELECT gen FROM activation WHERE id = 1").toArray()[0]?.gen ??
+      0
+    );
+  }
+
+  /** Raises the activation generation, and returns it. */
+  private nextGen(): number {
+    const gen = this.currentGen() + 1;
+    this.sql.exec(
+      "INSERT INTO activation (id, gen) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET gen = excluded.gen",
+      gen,
+    );
+    return gen;
   }
 
   /** Leaves no trip active; the one that was, if any. */

@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { reset, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { budget } from "../src/budget";
+import { type Budget, budget } from "../src/budget";
 import { OJP_BUDGET } from "../src/config";
 import { call, pairNewUser } from "./helpers";
 import { answerOjp, sent, xmlResponse } from "./ojp";
@@ -21,6 +21,21 @@ afterEach(async () => {
   vi.useRealTimers();
   await reset();
 });
+
+/** Calls made in earlier minutes: `[minute, count]` each. */
+async function fillDay(stub: DurableObjectStub<Budget>, buckets: [number, number][]): Promise<void> {
+  await stub.take("plan");
+  await runInDurableObject(stub, (_instance, state) => {
+    state.storage.sql.exec("DELETE FROM recent");
+    state.storage.sql.exec("DELETE FROM daily");
+    let day = 0;
+    for (const [minute, count] of buckets) {
+      state.storage.sql.exec("INSERT INTO daily (minute, count) VALUES (?, ?)", minute, count);
+      day += count;
+    }
+    state.storage.sql.exec("UPDATE total SET day = ? WHERE id = 1", day);
+  });
+}
 
 function share(kind: keyof typeof OJP_BUDGET.share, per: "perMinute" | "perDay"): number {
   return Math.floor(OJP_BUDGET[per] * OJP_BUDGET.share[kind]);
@@ -61,19 +76,46 @@ describe("Budget", () => {
     const stub = budget(env);
     const minute = Math.floor(NOW / MINUTE);
     // A day's calls made 23 hours and 59 minutes ago, less one.
-    await runInDurableObject(stub, (_instance, state) => {
-      state.storage.sql.exec(
-        "INSERT INTO daily (minute, count) VALUES (?, ?)",
-        minute - 1439,
-        OJP_BUDGET.perDay - 1,
-      );
-    });
+    await fillDay(stub, [[minute - 1439, OJP_BUDGET.perDay - 1]]);
     expect((await stub.take("routine")).allowed).toBe(false);
     expect((await stub.take("plan")).allowed).toBe(true);
     const refused = await stub.take("plan");
     expect(refused).toEqual({ allowed: false, retryAfterSeconds: 2 * 60 });
     vi.setSystemTime((minute + 2) * MINUTE);
     expect((await stub.take("plan")).allowed).toBe(true);
+  });
+
+  it("waits until enough of the day has left, not only its oldest minute", async () => {
+    const stub = budget(env);
+    const minute = Math.floor(NOW / MINUTE);
+    const routine = share("routine", "perDay");
+    await fillDay(stub, [
+      [minute - 1439, 1],
+      [minute - 1430, routine],
+    ]);
+    // The day holds one more than the routine share: leaving at minute + 2 frees one call, which
+    // is not enough for one more; the next minute to leave, at minute + 11, is.
+    expect(await stub.take("routine")).toEqual({ allowed: false, retryAfterSeconds: 11 * 60 });
+  });
+
+  it("waits for the later of the minute and the day", async () => {
+    const stub = budget(env);
+    const minute = Math.floor(NOW / MINUTE);
+    await fillDay(stub, [[minute - 1435, OJP_BUDGET.perDay - OJP_BUDGET.perMinute]]);
+    for (let i = 0; i < OJP_BUDGET.perMinute; i++) await stub.take("plan");
+    // The minute frees in 60 s, the day in 6 minutes.
+    expect(await stub.take("plan")).toEqual({ allowed: false, retryAfterSeconds: 6 * 60 });
+  });
+
+  it("drops calls from the day's count once they are 24 hours old", async () => {
+    const stub = budget(env);
+    for (let i = 0; i < 3; i++) await stub.take("plan");
+    vi.setSystemTime(NOW + 1441 * MINUTE);
+    await stub.take("plan");
+    const day = await runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql.exec<{ day: number }>("SELECT day FROM total").one().day,
+    );
+    expect(day).toBe(1);
   });
 
   it("refuses a search with 503 when planning has spent the key's minute", async () => {

@@ -18,8 +18,8 @@ function noContent(): Response {
   return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
 }
 
-/** A timeline already serialised by its `Trip` object, sent as it is. */
-function timelineResponse(text: string): Response {
+/** JSON already serialised, a timeline by its `Trip` object, sent as it is. */
+function jsonText(text: string): Response {
   return new Response(text, {
     headers: { "content-type": "application/json", "cache-control": "no-store" },
   });
@@ -30,10 +30,15 @@ function companionWrites(caller: Caller): Response | null {
 }
 
 /** Stops the monitor of the trip that was active before, if any; a failure is only logged. */
-async function deactivate(env: Env, userId: string, tripId: string | null): Promise<void> {
+async function deactivate(
+  env: Env,
+  userId: string,
+  tripId: string | null,
+  gen: number,
+): Promise<void> {
   if (tripId === null) return;
   try {
-    await trips(env, tripId).setActive(userId, false);
+    await trips(env, tripId).setActive(userId, false, gen);
   } catch (thrown) {
     console.error("monitor not stopped:", thrown instanceof Error ? thrown.name : "error");
   }
@@ -87,6 +92,8 @@ export async function createTrip(request: Request, env: Env): Promise<Response> 
   if (Date.now() >= deleteAt(found.legs, planned)) return error(404, "the connection has ended");
 
   const tripId = randomId(ID_BYTES);
+  // The trip is stored with no monitor running; it starts once the user lists it as active,
+  // with the generation of that change, so that a concurrent change can overtake it.
   const timeline: Timeline = {
     v: 1,
     tripId,
@@ -101,7 +108,8 @@ export async function createTrip(request: Request, env: Env): Promise<Response> 
     refine: found.trip.refine,
     query: ref,
     plannedArrival: planned,
-    active,
+    active: false,
+    activeGen: 0,
   });
   const added = await users(env, caller.userId).addTrip(
     {
@@ -120,7 +128,8 @@ export async function createTrip(request: Request, env: Env): Promise<Response> 
     if (added.status === "full") return error(409, "too many trips stored; delete one first");
     return error(401, "unauthorized", { "www-authenticate": 'Bearer realm="jazda"' });
   }
-  await deactivate(env, caller.userId, added.previousActive);
+  await deactivate(env, caller.userId, added.previousActive, added.gen);
+  if (active) await trip.setActive(caller.userId, true, added.gen);
   return json({ trip: added.trip, timeline }, { status: 201 });
 }
 
@@ -131,18 +140,25 @@ export async function listTrips(request: Request, env: Env): Promise<Response> {
   return json({ trips: await users(env, caller.userId).listTrips() });
 }
 
-/** `GET /api/trips/active`: the active trip's timeline, or `204` when there is none. */
+/**
+ * `GET /api/trips/active`, the watch's read: `{ "timeline": ..., "refreshAt": ... }`, the
+ * active trip's timeline and when the monitor refreshes it next (absent when no refresh is to
+ * come); `{ "timeline": null }` when no trip is active. Never an error status for "no trip": the
+ * watch may not be handed an error's body, and must tell no trip from a failure.
+ */
 export async function readActiveTrip(request: Request, env: Env): Promise<Response> {
   const caller = await authenticate(request, env);
   if (caller instanceof Response) return caller;
-  if (caller.activeTripId === null) return noContent();
-  const text = await trips(env, caller.activeTripId).read(caller.userId);
-  if (text === null) {
+  if (caller.activeTripId === null) return json({ timeline: null });
+  const read = await trips(env, caller.activeTripId).readWithRefresh(caller.userId);
+  if (read === null) {
     // Ended, or deleted, since the listing said otherwise: the listing goes too.
     await users(env, caller.userId).forgetTrip(caller.activeTripId);
-    return noContent();
+    return json({ timeline: null });
   }
-  return timelineResponse(text);
+  // The timeline as stored, not parsed and written again.
+  const refreshAt = read.refreshAt === null ? "" : `,"refreshAt":${String(read.refreshAt)}`;
+  return jsonText(`{"timeline":${read.timeline}${refreshAt}}`);
 }
 
 /** `PUT /api/trips/active`: makes a trip the active one, or with `null` leaves none active. */
@@ -171,8 +187,8 @@ export async function clearActiveTrip(request: Request, env: Env): Promise<Respo
 async function activate(env: Env, caller: Caller, id: string | null): Promise<Response> {
   const result = await users(env, caller.userId).setActive(id);
   if (result.status === "not-found") return error(404, "no such trip");
-  await deactivate(env, caller.userId, result.previousActive);
-  if (id !== null && !(await trips(env, id).setActive(caller.userId, true))) {
+  await deactivate(env, caller.userId, result.previousActive, result.gen);
+  if (id !== null && !(await trips(env, id).setActive(caller.userId, true, result.gen))) {
     // Ended or deleted since it was listed: the listing goes too, and no trip is active.
     await users(env, caller.userId).forgetTrip(id);
     return error(404, "no such trip");
@@ -187,7 +203,7 @@ export async function readTrip(request: Request, env: Env, tripId: string): Prom
   if (!isId(tripId)) return error(404, "no such trip");
   const text = await trips(env, tripId).read(caller.userId);
   if (text === null) return error(404, "no such trip");
-  return timelineResponse(text);
+  return jsonText(text);
 }
 
 /** `DELETE /api/trips/{id}`: deletes a trip and everything stored for it. */

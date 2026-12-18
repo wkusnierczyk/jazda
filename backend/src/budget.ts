@@ -9,6 +9,8 @@ import { OJP_BUDGET } from "./config";
  *
  * The minute counts each call; the day counts them by the minute, 1,441 buckets, so a call is
  * dropped from the day's count only once it is more than 24 hours old: never laxer than the day.
+ * The day's total is kept beside the buckets, so a call reads a few rows, not 1,441: rows read
+ * are billed, and Free allows 5 million a day.
  */
 export type CallKind = keyof typeof OJP_BUDGET.share;
 
@@ -21,6 +23,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS recent (at INTEGER NOT NULL)",
   "CREATE INDEX IF NOT EXISTS recent_at ON recent (at)",
   "CREATE TABLE IF NOT EXISTS daily (minute INTEGER PRIMARY KEY, count INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS total (id INTEGER PRIMARY KEY CHECK (id = 1), day INTEGER NOT NULL)",
+  "INSERT OR IGNORE INTO total (id, day) VALUES (1, 0)",
 ];
 
 export class Budget extends DurableObject<Env> {
@@ -41,34 +45,57 @@ export class Budget extends DurableObject<Env> {
     const perMinute = Math.floor(OJP_BUDGET.perMinute * share);
     const perDay = Math.floor(OJP_BUDGET.perDay * share);
     this.sql.exec("DELETE FROM recent WHERE at <= ?", now - MINUTE);
-    this.sql.exec("DELETE FROM daily WHERE minute <= ?", minute - DAY_BUCKETS);
-    const inMinute = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM recent").one().n;
-    if (inMinute >= perMinute) {
-      // The call that frees the minute is the oldest one in it that takes the count below.
-      const freeing = this.sql
-        .exec<{ at: number }>(
-          "SELECT at FROM recent ORDER BY at LIMIT 1 OFFSET ?",
-          inMinute - perMinute,
-        )
-        .one().at;
-      return refuse(freeing + MINUTE - now);
+    const expired = this.sql
+      .exec<{ n: number | null }>(
+        "SELECT sum(count) AS n FROM daily WHERE minute <= ?",
+        minute - DAY_BUCKETS,
+      )
+      .one().n;
+    if (expired !== null) {
+      this.sql.exec("DELETE FROM daily WHERE minute <= ?", minute - DAY_BUCKETS);
+      this.sql.exec("UPDATE total SET day = day - ? WHERE id = 1", expired);
     }
-    const inDay = this.sql
-      .exec<{ n: number | null }>("SELECT sum(count) AS n FROM daily")
-      .one().n ?? 0;
-    if (inDay >= perDay) {
-      const oldest = this.sql
-        .exec<{ minute: number }>("SELECT min(minute) AS minute FROM daily")
-        .one().minute;
-      return refuse((oldest + DAY_BUCKETS) * MINUTE - now);
-    }
+    const wait = Math.max(this.minuteWait(perMinute, now), this.dayWait(perDay, now));
+    if (wait > 0) return refuse(wait);
     this.sql.exec("INSERT INTO recent (at) VALUES (?)", now);
     this.sql.exec(
       `INSERT INTO daily (minute, count) VALUES (?, 1)
        ON CONFLICT (minute) DO UPDATE SET count = count + 1`,
       minute,
     );
+    this.sql.exec("UPDATE total SET day = day + 1 WHERE id = 1");
     return { allowed: true };
+  }
+
+  /** How long until the minute has room for one more call under `perMinute`; 0 when it has. */
+  private minuteWait(perMinute: number, now: number): number {
+    const inMinute = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM recent").one().n;
+    if (inMinute < perMinute) return 0;
+    // The call that frees the minute is the oldest one whose leaving takes the count below.
+    const freeing = this.sql
+      .exec<{ at: number }>("SELECT at FROM recent ORDER BY at LIMIT 1 OFFSET ?", inMinute - perMinute)
+      .one().at;
+    return freeing + MINUTE - now;
+  }
+
+  /**
+   * How long until the day has room for one more call under `perDay`; 0 when it has. The oldest
+   * minutes leave first, as many as it takes to bring the count below.
+   */
+  private dayWait(perDay: number, now: number): number {
+    const day = this.sql.exec<{ day: number }>("SELECT day FROM total WHERE id = 1").one().day;
+    let excess = day - perDay + 1;
+    if (excess <= 0) return 0;
+    // Only when the day is full: read the buckets, oldest first, until enough have left.
+    const buckets = this.sql
+      .exec<{ minute: number; count: number }>("SELECT minute, count FROM daily ORDER BY minute")
+      .toArray();
+    for (const bucket of buckets) {
+      excess -= bucket.count;
+      if (excess <= 0) return (bucket.minute + DAY_BUCKETS) * MINUTE - now;
+    }
+    // The newest bucket leaves last; it is never reached while `perDay` is above 0.
+    return DAY_BUCKETS * MINUTE;
   }
 }
 

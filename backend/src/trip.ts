@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { budget } from "./budget";
-import { REFRESH_BACKOFF, TRIP_GRACE_MS, TRIP_KEEP_MAX_MS } from "./config";
+import { REFRESH, REFRESH_BACKOFF, TRIP_GRACE_MS, TRIP_KEEP_MAX_MS } from "./config";
 import { type ConnectionRef, findConnection } from "./connection";
 import { alertChange, lastArrival, planRefresh } from "./interval";
 import {
@@ -45,7 +45,9 @@ const SCHEMA = `CREATE TABLE IF NOT EXISTS trip (
   attempted_at INTEGER NOT NULL,
   failures INTEGER NOT NULL,
   retry_at INTEGER NOT NULL,
-  pending_change INTEGER NOT NULL
+  pending_change INTEGER NOT NULL,
+  infeasible INTEGER NOT NULL,
+  active_gen INTEGER NOT NULL
 )`;
 
 interface Row extends Record<string, SqlStorageValue> {
@@ -60,6 +62,8 @@ interface Row extends Record<string, SqlStorageValue> {
   failures: number;
   retry_at: number;
   pending_change: number;
+  infeasible: number;
+  active_gen: number;
 }
 
 /** What the trip store hands a new trip. */
@@ -73,6 +77,8 @@ export interface NewStoredTrip {
   /** The planned last arrival, Unix seconds. */
   plannedArrival: number;
   active: boolean;
+  /** The user's activation generation this state comes from (`User.setActive`). */
+  activeGen: number;
 }
 
 /** What a refresh got from OJP. */
@@ -164,8 +170,8 @@ export class Trip extends DurableObject<Env> {
     this.tableReady = true;
     this.sql.exec(
       `INSERT INTO trip (id, user_id, timeline, refine, query, planned_arrival, active,
-                         attempted_at, failures, retry_at, pending_change)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0)`,
+                         attempted_at, failures, retry_at, pending_change, infeasible, active_gen)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?)`,
       trip.timeline.tripId,
       trip.userId,
       JSON.stringify(trip.timeline),
@@ -174,6 +180,7 @@ export class Trip extends DurableObject<Env> {
       trip.plannedArrival,
       trip.active ? 1 : 0,
       now,
+      trip.activeGen,
     );
     await this.schedule(now);
   }
@@ -184,16 +191,39 @@ export class Trip extends DurableObject<Env> {
   }
 
   /**
-   * Starts or stops the monitor. Starting it refreshes at once if the trip is within its
-   * monitored time and was last fetched longer ago than the interval. False when there is no
-   * such trip of `userId`.
+   * The timeline as `read` gives it, and when the monitor refreshes it next, Unix seconds: the
+   * time its alarm is set for, as the budget or a backoff stretched it, which before the
+   * monitored span is the span's start. `null` when no refresh is to come: the trip is not
+   * active, or has arrived. Read from the alarm, never computed anew, so a read never moves it.
    */
-  async setActive(userId: string, active: boolean): Promise<boolean> {
+  async readWithRefresh(
+    userId: string,
+  ): Promise<{ timeline: string; refreshAt: number | null } | null> {
+    const row = this.owned(userId, Date.now());
+    if (!row) return null;
+    const alarm = await this.ctx.storage.getAlarm();
+    const legs = (JSON.parse(row.timeline) as Timeline).legs;
+    const refreshing =
+      row.active === 1 && alarm !== null && alarm < deleteAt(legs, row.planned_arrival);
+    return { timeline: row.timeline, refreshAt: refreshing ? Math.ceil(alarm / 1000) : null };
+  }
+
+  /**
+   * Starts or stops the monitor. Starting it refreshes at once if the trip is within its
+   * monitored time and was last fetched longer ago than the interval. `gen` is the user's
+   * activation generation the change comes from: one older than the trip has seen is a request
+   * overtaken by a newer one, and is ignored, so two activations at once leave one monitor
+   * running, the one the user lists as active. False when there is no such trip of `userId`.
+   */
+  async setActive(userId: string, active: boolean, gen: number): Promise<boolean> {
     const now = Date.now();
     const row = this.owned(userId, now);
     if (!row) return false;
+    if (gen < row.active_gen) return true;
     if ((row.active === 1) !== active) {
-      this.update("active = ?, failures = 0, retry_at = 0", active ? 1 : 0);
+      this.update("active = ?, failures = 0, retry_at = 0, active_gen = ?", active ? 1 : 0, gen);
+    } else {
+      this.update("active_gen = ?", gen);
     }
     await this.schedule(now);
     return true;
@@ -228,7 +258,7 @@ export class Trip extends DurableObject<Env> {
     }
     if (row.active === 1) {
       const plan = planRefresh(legs, row.attempted_at, row.pending_change === 1, now);
-      if (plan && Math.max(plan.at, row.retry_at) <= now) await this.refresh(row, plan.urgent, now);
+      if (plan && Math.max(plan.at, row.retry_at) <= now) await this.refresh(plan.urgent);
     }
     await this.schedule(Date.now());
   }
@@ -250,21 +280,26 @@ export class Trip extends DurableObject<Env> {
    * One refresh: the budget asked, OJP called once, the timeline stored with `rev` raised if
    * anything but `fetchedAt` changed. Every failure is caught and backs off.
    */
-  private async refresh(row: Row, urgent: boolean, now: number): Promise<void> {
+  private async refresh(urgent: boolean): Promise<void> {
     let verdict;
     try {
       verdict = await budget(this.env).take(urgent ? "urgent" : "routine");
     } catch (thrown) {
       console.error("budget unreachable:", thrown instanceof Error ? thrown.name : "error");
-      this.failed(now);
+      this.failed(Date.now());
       return;
     }
+    // The clock and the trip as they are now, after the budget answered: the trip may have been
+    // deleted, stopped or tried meanwhile, and the minute between calls counts from the call.
+    const now = Date.now();
+    const row = this.load();
+    if (row?.active !== 1 || now - row.attempted_at < REFRESH.urgent) return;
     if (!verdict.allowed) {
       // Stretched, not failed: the next try is when the budget has room again.
       this.update("retry_at = ?", now + verdict.retryAfterSeconds * 1000);
       return;
     }
-    // Stamped before the call: an alarm run again meanwhile finds the trip just tried.
+    // Stamped right before the call: an alarm run again meanwhile finds the trip just tried.
     this.update("attempted_at = ?", now);
     const call = this.ojpCall(now);
     let fetched: Fetched | null;
@@ -277,12 +312,12 @@ export class Trip extends DurableObject<Env> {
     } catch (thrown) {
       if (!(thrown instanceof OjpError || thrown instanceof OjpFormatError)) throw thrown;
       console.warn("trip refresh failed:", thrown.message);
-      this.failed(now);
+      this.failed(Date.now());
       return;
     }
     if (fetched === null) {
       console.warn("trip refresh: the connection is no longer offered");
-      this.failed(now);
+      this.failed(Date.now());
       return;
     }
     if (fetched.kind === "unrefinable") {
@@ -296,7 +331,7 @@ export class Trip extends DurableObject<Env> {
     } catch (thrown) {
       if (!(thrown instanceof OjpFormatError)) throw thrown;
       console.warn("trip refresh unreadable:", thrown.message);
-      this.failed(now);
+      this.failed(Date.now());
       return;
     }
     this.store(fetched, legs);
@@ -322,11 +357,15 @@ export class Trip extends DurableObject<Env> {
       row.refine === null || fetched.trip.refine === undefined
         ? row.refine
         : JSON.stringify(fetched.trip.refine);
+    // An infeasible trip (OJP's `Infeasible`: a transfer that cannot be made) has no field in
+    // the timeline; a refresh that newly shows one is still a change an alert would act on.
+    const infeasible = fetched.trip.infeasible;
     this.update(
-      "timeline = ?, refine = ?, failures = 0, retry_at = 0, pending_change = ?",
+      "timeline = ?, refine = ?, failures = 0, retry_at = 0, pending_change = ?, infeasible = ?",
       JSON.stringify(timeline),
       refine,
-      alertChange(before.legs, legs) ? 1 : 0,
+      alertChange(before.legs, legs) || (infeasible && row.infeasible !== 1) ? 1 : 0,
+      infeasible ? 1 : 0,
     );
   }
 

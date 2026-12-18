@@ -68,6 +68,11 @@ export interface OjpTrip {
   legs: (OjpRide | OjpWalk)[];
   /** What a refresh sends back to OJP for this trip; `undefined` when OJP left out what it needs. */
   refine: RefineTrip | undefined;
+  /**
+   * OJP's `Infeasible` on the trip: it cannot be made, for delays or a transfer that cannot be
+   * made. The timeline has no field for it; the monitor treats it as a change to act on.
+   */
+  infeasible: boolean;
 }
 
 export interface TripDelivery {
@@ -310,7 +315,11 @@ function readTrip(
     if (walk) return readWalk(leg, walk);
     throw new OjpFormatError("a Leg that is neither timed, transfer nor continuous");
   });
-  return { id, legs, refine: readRefineTrip(result) };
+  // A trip OJP marks `Cancelled` cancels every ride of it, which the timeline carries.
+  if (isTrue(trip, "Cancelled")) {
+    for (const leg of legs) if (leg.kind === "ride") leg.cancelled = true;
+  }
+  return { id, legs, refine: readRefineTrip(result), infeasible: isTrue(trip, "Infeasible") };
 }
 
 /** At most `max` code points, as the schema counts them. */
