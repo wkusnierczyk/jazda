@@ -38,7 +38,7 @@ Every path the product depends on is a pull over HTTPS from a tier that is awake
 
 | Path | Mechanism | When it runs | Caveat |
 | --- | --- | --- | --- |
-| Backend → open data | OJP 2.0 (XML), SIRI-SX (XML), REST formation | On plan, on refresh, every 1–2 min per active trip | Per-key rate limits |
+| Backend → open data | OJP 2.0 (XML), SIRI-SX (XML), REST formation | On plan; each active trip's monitor every 1 or 2 min, never on a read (*Open data: limits, refresh and caching*) | Per-key rate limits |
 | Watch app → backend | `makeWebRequest`, JSON, carried by the Garmin Connect app | Every 30–60 s while open; on launch | Response size limited by watch memory, so the backend sends compact JSON only |
 | Watch face → backend | Background temporal event + `makeWebRequest` | At most every 5 min | A face can only communicate from its background process |
 | Watch app → watch face | Complications: a device app publishes up to four; only watch faces subscribe; a background service can publish | On each trip update | Narrow payload (value, labels, unit); [reports](https://forums.garmin.com/developer/connect-iq/f/discussion/378515/has-something-changed-in-a-recent-ciq-regarding-passing-custom-complications-to-watch-faces) of custom complications not reaching faces |
@@ -52,6 +52,72 @@ Two decisions follow:
 1. The face fetches for itself rather than depending on the watch app. Complications are published too, so the trip can also appear on other faces, but nothing relies on them.
 2. Alerts originate in the backend, because it is the only tier that is always awake. The watch-side check is a fallback for when the phone has no push token.
 
+## Open data: limits, refresh and caching
+
+Every call to opentransportdata.swiss counts against a per-key limit, and the backend's one key per API is shared by every user. This section sizes the trip monitor's refresh against those limits and sets the rule that keeps everything else off them. How often the watch fetches from the backend, and when its data counts as old, is #60's.
+
+### The limits
+
+Each API has a key of its own ("Pro API kann nur ein Schlüssel bezogen werden"), and every limit is per key, so OJP 2.0, the formation service and SIRI-SX each have a budget of their own. All the keys are Worker secrets (*Security and privacy*). Read on 2026-12-18 from the platform's *Limits and costs* page:
+
+| API | Per minute | Per day | What Jazda uses it for |
+|:--|--:|--:|:--|
+| OJP 2.0: every request type (`TripRequest`, `TripRefineRequest`, `TripInfoRequest`, `LocationInformationRequest`) shares one budget | 50 | 20,000 | Planning, stop search, refreshing a trip |
+| Train Formation Service | 50 | 20,000 | Sectors and coach positions |
+| SIRI-SX unplanned | 2 | 3,000 | Not in 0.1.0 (*Situations*, below) |
+| SIRI-SX planned | 10 an hour | 48 | Not in 0.1.0 |
+
+These are the free limits of every registered key; the page's OJP limits are valid from 2023-01-01, its SIRI-SX ones from 2026-06-30. Above them the page offers OJP at CHF 500 a month (2,500 a minute, 1,000,000 a day) and CHF 1,000 a month (5,000 a minute, 2,000,000 a day), and says the limits "can be exceeded, but then costs will be incurred"; the terms of use (section 4) add that a user who exceeds them repeatedly may be put on a paid contract. Neither page says what a refused call returns, so the backend treats a `429`, a `5xx` and a body such as `{"error": "Rate limit exceeded"}` (the platform's GTFS-RT page documents that one) alike: it backs off and keeps the last good state.
+
+The terms of use (no version or date on the page; read 2026-12-18) bear on Jazda in three places:
+
+- **Attribution** (5.1): "The URL opentransportdata.swiss must be cited as the source for raw data". Where Jazda shows it, and in what words, is open for the owner ([`decisions.md`](decisions.md)).
+- **Freshness** (5.2): the data "must be updated regularly and at the same frequency as the underlying raw data". The monitor's refresh is how Jazda does that, and the data age the watch shows (`fetchedAt`) says when it could not.
+- **The key** (3) "can be withdrawn or blocked", in particular if section 5 is not kept. Nothing in the terms restricts caching, public or commercial use, and they give no guarantee that the data is up to date or correct (7).
+
+### What one monitored trip costs
+
+A trip's monitor (the Durable Object per active trip, *Storage and persistence*) refreshes it with **one `TripRefineRequest` per refresh, for the whole trip**. It sends back the `Trip` from the earlier answer (the platform's cookbook names the trip id, `TimetabledTime` and `siri:StopPointRef` as the essentials) with no `RefineLegRef`, so that every leg is refined, and without leg projections or track sections, which are what make an answer large. The cookbook gives the request for exactly this, "um sich ändernde Ankunfts- und Abfahrtszeiten abzufragen". It refreshes the trip, it does not plan it again: the answer can say the trip broke (`Cancelled`, `Infeasible`, `NotServicedStop` in the OJP schema; `EstimatedQuay` beside `PlannedQuay` for a platform change), and the monitor checks for that on every refresh. Which of these the Swiss service fills on a refine is to be seen on a live answer (#15's key).
+
+| Per trip | Calls |
+|:--|--:|
+| Planning: the `TripRequest` of the search, a re-plan now and then | 1 to 3 OJP |
+| Monitoring: one `TripRefineRequest` a refresh, from 15 minutes before the first departure to the last arrival | about 30 OJP for 45 monitored minutes (below) |
+| Formation, per train and day, shared (*The caching rule*) | 2 to 4, on the formation key |
+| Situations: the `PtSituation`s that come in the OJP answers | 0 extra |
+
+### The refresh interval
+
+**Adaptive**:
+
+- **60 s** within 10 minutes of a boarding, a transfer or the alighting, and whenever a delay of 2 minutes or more has been seen: where a change makes the user act.
+- **120 s** otherwise while the trip is under way.
+- **5 min** from the trip's activation to 15 minutes before its first departure; **none** after the last arrival.
+
+The windows start at 10 minutes and may grow to 15 once live trips show what they miss. A direct ride monitored for 45 minutes, 20 of them near its boarding or alighting, costs about 30 calls; a transfer adds a window.
+
+**How many users each interval fits**, with two trips a day of 45 monitored minutes each, and the budget at 90 % of the key (below: 45 a minute, 18,000 a day), the rest kept for planning and retries:
+
+| Refresh | Calls a user a day | Users within the day's limit | Users within the minute's limit* |
+|:--|--:|--:|--:|
+| 60 s throughout | 90 | about 200 | about 120 |
+| 120 s throughout | 45 | about 400 | about 240 |
+| Adaptive, about 30 a trip | 60 | about 300 | about 180 |
+
+\* If a quarter of a day's trips start in its busiest hour, about 0.375 × N trips are monitored at once, each making one call an interval. The adaptive figure takes its average rate, two calls in three minutes; trips that crowd into their windows together raise it. **The per-minute limit binds first, at rush hour.**
+
+For 0.1.0, one user's two trips a day cost about 60 calls, 0.3 % of the day's limit, and never more than one a minute. **Past about 100 to 200 users** (the per-minute figures, with a margin) the free key no longer carries a monitor per trip, at any interval: 1,000 users at 60 s would be about 90,000 calls a day, 4.5 times the limit. Whether a public version goes there, and how, is open for the owner ([`decisions.md`](decisions.md)). The ways out: share refreshes by vehicle journey (`TripInfoRequest` per `JourneyRef` and `OperatingDayRef`, one call for every user on the same train), the CHF 500 tier, or GTFS-RT (one feed for the whole country, but large, and its trip ids must be matched to OJP's).
+
+### The caching rule
+
+1. **Only the trip monitor's alarm calls OJP to refresh.** A read by the watch app, the face or a companion returns what the monitor stored last, and never causes a fetch, so reads cost no OJP calls however often they come. A companion's "refresh now" brings the monitor's alarm forward if its last refresh is more than 30 s old, and otherwise gets the stored state.
+2. **What has no user in it is fetched once and shared.** Formation per `evu`, `trainNumber` and `operationDate`, in KV (*Storage and persistence*), fetched at activation and about 10 minutes before boarding; situations, when SIRI-SX comes (below); later, refreshes per vehicle journey.
+3. **One budget for the whole backend.** A single Durable Object counts the calls made with each key, and every caller asks it before calling. Refreshes may use 90 % of the key's limits (45 a minute and 18,000 a day, for OJP and for formation alike); planning (a search, a re-plan) comes first and may also use the 10 % kept back. The counts are over a rolling minute and a rolling 24 hours, never laxer than the platform's day, which its pages do not define. When the budget runs short, routine refreshes are stretched first, then those within a decision window; planning is never stretched or queued behind refreshes, and only a search that would pass the key's own limit is refused, with `503` and `retry-after`, as for OJP's own `429`. On a `429` or `5xx` from the platform: exponential backoff, the last good timeline kept, and the data age left to grow.
+4. **Station search is not an OJP call per keystroke.** The companion asks for stops when a name has been entered, not on each character typed, and each user's searches have limits of their own (#20, which adds the search endpoints to [`api.md`](api.md)). A station list in KV can take stop search off OJP altogether later.
+5. **Situations.** For 0.1.0, the `PtSituation`s in the OJP answers are enough, and no SIRI-SX poller is built. When one is (alerts on disruptions not tied to a refresh), it is one poller for the whole backend, matching each situation to the active trips' stops and lines: the unplanned feed at most once a minute (1,440 of its 3,000 a day), the planned one twice a day. Its feed is one XML of every situation in Switzerland, of a size not documented, so it is measured against the Worker's CPU limit first (#13).
+
+A token's requests cost no OJP calls once rule 1 holds, so the per-token limit (`TOKEN_LIMIT`, [`api.md`](api.md), *Rate limits*) caps what a leaked or runaway token costs the backend's own quotas, not the key's: at 30 a minute such a token makes 43,200 requests a day, 43 % of the Workers Free plan's 100,000 requests and 100,000 rows written (#13). 12 a minute is proposed (17 %, and still 6 times the watch app's poll every 30 s); it is open for the owner, and the constant stays until then.
+
 ## Storage and persistence
 
 The backend is the source of truth for trips and profiles; every other copy is a cache stamped with `rev` and `fetchedAt`, so any tier can tell how old its view is. Tickets are the exception: they live only on the phone and the watch.
@@ -61,6 +127,7 @@ The backend is the source of truth for trips and profiles; every other copy is a
 | Backend | Durable Object per user (SQLite storage) | Profile, pace, paired devices and their token hashes, push tokens, saved trips | Until its last device is revoked | Re-pair; saved trips gone |
 | Backend | One Durable Object for pairing (SQLite storage) | Pairing codes in flight, per-address counters | Minutes: a code's life, then the claim window | Pairings in flight start over |
 | Backend | Durable Object per active trip | Timeline, last OJP response hash, alert state | Planned arrival plus a grace period, then deleted | Monitoring stops; watch keeps its cache |
+| Backend | One Durable Object for the open data budget (SQLite storage) | The calls made with each key over the last minute and 24 hours | Rolling: older counts are dropped | Counting starts over; the platform's own limits still hold |
 | Backend | KV | Station names and coordinates, formation cache | Refreshed at each timetable change | Rebuilt from open data |
 | Companion | Local database, encrypted | Saved and recurring trips, ticket QR payloads, settings | Until the user deletes them | Restore trips from the backend; tickets re-imported |
 | Watch app | `Application.Storage`, in small values (below) | Active trip (the next one too, later), pairing token, ticket QR payloads | Trip: until arrival; ticket: until its validity ends | Re-fetch on next launch |
@@ -203,7 +270,7 @@ The only secret the system holds is the open data API key, and it never leaves t
 - **API key**: a Worker secret, never in this repository. Anyone running their own backend brings their own opentransportdata key. Watch and phone never see it, so a decompiled `.prg` or APK leaks nothing.
 - **Identity without accounts**: the watch app shows a six-character pairing code; the companion enters it; the backend issues one bearer token per device. The watch collects its own token with a claim secret it got with the code, so the code alone, seen over someone's shoulder, never yields the watch's token. The backend stores only each token's hash. Revoking a device deletes its token. The flow and the endpoints are in [`api.md`](api.md); how the watch face pairs is open (#61).
 - **Transport**: HTTPS only. Every request carries its token in the `Authorization` header, never in the URL, because URLs end up in logs.
-- **Abuse limits**: per-token rate limits in the Worker protect the API key's quota; pairing is limited per client address and, for wrong codes, globally ([`api.md`](api.md), *Rate limits*).
+- **Abuse limits**: per-token rate limits in the Worker cap what a leaked token costs the backend; the API key's quota is protected by the caching rule and the backend-wide budget (*Open data: limits, refresh and caching*); pairing is limited per client address and, for wrong codes, globally ([`api.md`](api.md), *Rate limits*).
 - **Data minimisation**: trips are deleted after arrival plus a grace period; no location history is stored anywhere; logs hold no coordinates.
 - **Tickets**: never sent to the backend. The Android app extracts the QR payload from the ticket PDF and sends it to the watch over the Mobile SDK link; the watch stores the payload, never an image, and draws the code itself ([`ticket-qr.md`](ticket-qr.md)).
 - **Swiss law**: travel patterns are personal data under the Swiss Federal Act on Data Protection (FADP), so a hosted public version needs a privacy notice stating what is kept and for how long.
@@ -211,6 +278,9 @@ The only secret the system holds is the open data API key, and it never leaves t
 ## Sources
 
 - [Open Journey Planner 2.0, opendata.swiss](https://ckan.opendata.swiss/perma/ojp2-0@oevch)
+- opentransportdata.swiss, read 2026-12-18: [Limits and costs](https://opentransportdata.swiss/en/limits-and-costs/) (no date on the page; the OJP limits valid from 2023-01-01, SIRI-SX's from 2026-06-30), [Terms of use](https://opentransportdata.swiss/en/terms-of-use/) (no version or date), [How to access the APIs with keys](https://opentransportdata.swiss/en/howto-access-apis/) (one key per API), the cookbook's [TripRefineRequest 2.0](https://opentransportdata.swiss/cookbook/open-journey-planner-ojp-landing-page/ojptriprefinerequest-2-0/) and [GTFS-RT](https://opentransportdata.swiss/en/cookbook/gtfs-rt/) pages
+- The OJP 2.0 schema, [VDVde/OJP](https://github.com/VDVde/OJP): `OJP_Trips.xsd` (`Infeasible`, `RefineLegRef`), `OJP_JourneySupport.xsd` (`Cancelled`, `Deviation`, `NotServicedStop`), `OJP_PlaceSupport.xsd` (`PlannedQuay`, `EstimatedQuay`)
+- #12 (the research behind *Open data: limits, refresh and caching*) and #13 (Cloudflare's limits)
 - [Complications, Connect IQ developer guide](https://developer.garmin.com/connect-iq/articles/core-topics/Complications.html)
 - [Toybox.Complications API reference](https://developer.garmin.com/connect-iq/api-docs/Toybox/Complications.html)
 - [Connect IQ SDK 8.1.0 announcement](https://forums.garmin.com/developer/connect-iq/b/news-announcements/posts/connect-iq-sdk-8-1-0-now-available)
