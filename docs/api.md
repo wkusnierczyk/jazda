@@ -177,7 +177,7 @@ Stops whose name matches what the user typed, best match first, at most about te
 { "query": "See" }
 ```
 
-`query` is 2 to 64 characters, none of them a control character, trimmed. `200`:
+`query` is 2 to 64 characters, none of them a control character, trimmed. A companion asks once a name has been entered, not on each character typed ([`architecture.md`](architecture.md), *The caching rule*). `200`:
 
 ```json
 {
@@ -239,7 +239,7 @@ How an OJP answer becomes the timeline, which the contract's fixtures pin down:
 | Trip searches | The user, all its devices | 10 in 10 min |
 | Stop searches | The user, all its devices | 30 in 10 min |
 
-The per-token limit is provisional: it is sized for the watch app's poll every 30 to 60 s and the face's every 5 minutes, and is to be set against the open data rate limits by #12 (`TOKEN_LIMIT` in `backend/src/config.ts`). It caps what one leaked or runaway token can cost; the open data quota itself is protected by the backend fetching per trip, not per request (#22). Searches are what call open data on a user's request, and the key allows 50 calls a minute and 20,000 a day for everyone, so each kind has its own limit per user, checked together with the token's: a search either refuses costs neither. A limit across all users, sized with the trip refresh's share of the key, is #12's (`TRIP_SEARCH_LIMIT`, `STOP_SEARCH_LIMIT`).
+The per-token limit is provisional: it is sized for the watch app's poll every 30 to 60 s and the face's every 5 minutes (`TOKEN_LIMIT` in `backend/src/config.ts`). Reads cost no open data calls, so it caps what one leaked or runaway token costs the backend: [`architecture.md`](architecture.md), *Open data: limits, refresh and caching*, sizes it and proposes 12 a minute, which is open for the owner; it stays 30 until then. The open data quota itself is protected by the caching rule and the backend-wide budget in that section. Searches are what call open data on a user's request, and the key allows 50 calls a minute and 20,000 a day for everyone, so each kind has its own limit per user, checked together with the token's: a search either refuses costs neither. Searches are also callers of the backend-wide budget, which #32 builds (`TRIP_SEARCH_LIMIT`, `STOP_SEARCH_LIMIT`).
 
 Client addresses are the ones Cloudflare reports. An IPv4 address counts as it is; an IPv6 address counts as its /64, since one host usually holds a whole /64, and an IPv4-mapped IPv6 address as its IPv4 address. Many phones can share one IPv4 address behind a carrier's NAT, so the per-address limits are set well above what one person pairing needs.
 

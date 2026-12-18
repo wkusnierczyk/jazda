@@ -41,9 +41,10 @@ export const PAIRING_CLAIM_LIMIT: Limit = { requests: 150, windowMs: 10 * MINUTE
 /**
  * Per device token: every authenticated request.
  *
- * TODO(#12): size against the open data rate limits and the refresh interval.
  * The watch app polls every 30 to 60 s and the face every 5 min (docs/architecture.md),
- * so 30 a minute leaves room for both while capping a leaked or runaway token.
+ * so 30 a minute leaves room for both while capping a leaked or runaway token. Reads cost no
+ * open data calls, so this caps what a token costs the backend; 12 a minute is proposed and
+ * open for the owner (docs/architecture.md, *Open data: limits, refresh and caching*).
  */
 export const TOKEN_LIMIT: Limit = { requests: 30, windowMs: MINUTE };
 
@@ -61,12 +62,13 @@ export const MAX_BODY_BYTES = 1024;
  * allows 50 calls a minute and 20,000 a day for everyone (#12). Checked together with
  * `TOKEN_LIMIT`, so a search refused by either costs neither.
  *
- * TODO(#12): a limit across all users, with the per-trip refresh's share of the key.
+ * TODO(#32): searches are callers of the backend-wide budget of OJP calls, which #32 builds
+ * (docs/architecture.md, *Open data: limits, refresh and caching*); a search past it waits.
  */
 export const TRIP_SEARCH_LIMIT: Limit = { requests: 10, windowMs: 10 * MINUTE };
 /**
  * Per user: stop searches, a few for each field the companion fills in, one call to OJP each;
- * room for the stops of every trip search allowed. TODO(#12), as `TRIP_SEARCH_LIMIT`.
+ * room for the stops of every trip search allowed. TODO(#32), as `TRIP_SEARCH_LIMIT`.
  */
 export const STOP_SEARCH_LIMIT: Limit = { requests: 30, windowMs: 10 * MINUTE };
 
