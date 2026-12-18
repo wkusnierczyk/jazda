@@ -112,13 +112,13 @@ For 0.1.0, one user's two trips a day cost about 83 calls for refreshes and a fe
 
 1. **Only the trip monitor's alarm calls OJP to refresh.** A read by the watch app, the face or a companion returns what the monitor stored last, and never causes a fetch, so reads cost no OJP calls however often they come. A companion's "refresh now" brings the monitor's alarm forward, as the budget allows, but never to sooner than 60 s after the last refresh. Before 15 minutes ahead of the first departure, it does so at most once a trip, and only once the 5-minute phase has begun. So a trip is never refreshed more than once a minute, and costs at most one call more than the 60 s row (above) counts.
 2. **What has no user in it is fetched once and shared.** Formation per `evu`, `trainNumber` and `operationDate`, in KV (*Storage and persistence*), fetched at activation and about 10 minutes before boarding; situations, when SIRI-SX comes (below); later, refreshes per vehicle journey.
-3. **One budget for the whole backend.** A single Durable Object counts the calls made with each key, and every caller asks it before calling. Refreshes may use 90 % of the OJP key's limits (45 a minute and 18,000 a day), and formation fetches 90 % of the formation key's; planning (a trip search, a stop search, a re-plan) comes first and may also use the OJP key's 10 % kept back. The counts are over a rolling minute and a rolling 24 hours, never laxer than the platform's day, which its pages do not define. When the budget runs short, routine refreshes are stretched first, then those within a decision window; planning is never stretched or queued behind refreshes. Only when the key's own limit is reached does planning wait: a user's search is refused with `503` and `retry-after`, as #20 answers OJP's own `429` (the service is short, not the user over a limit, which is `429`), and an automatic re-plan moves to the monitor's next alarm, the trip shown with its data age meanwhile. On a `429` or `5xx` from the platform: exponential backoff, the last good timeline kept, and the data age left to grow. The budget costs the backend too: a Durable Object request and a row written for each call it counts, so 18,000 refreshes a day would take 18 % of the Workers Free plan's 100,000 of each, besides each monitor's own alarm and writes. At one user's under 90 a day (83 refreshes and a little planning) it is nothing; past that, the plan is #13's, and the counts can be kept in memory and written in batches.
+3. **One budget for the whole backend.** A single Durable Object counts the calls made with each key, and every caller asks it before calling. Refreshes may use 90 % of the OJP key's limits (45 a minute and 18,000 a day), and formation fetches 90 % of the formation key's; planning (a trip search, a stop search, a re-plan) comes first and may also use the OJP key's 10 % kept back. The counts are over a rolling minute and a rolling 24 hours, never laxer than the platform's day, which its pages do not define. When the budget runs short, routine refreshes are stretched first, then those within a decision window; planning is never stretched or queued behind refreshes. Only when the key's own limit is reached does planning wait: a user's search is refused with `503` and `retry-after`, as #20 answers OJP's own `429` (the service is short, not the user over a limit, which is `429`), and an automatic re-plan moves to the monitor's next alarm, the trip shown with its data age meanwhile. On a `429` or `5xx` from the platform: exponential backoff, the last good timeline kept, and the data age left to grow. The budget costs the backend too: a Durable Object request and a row written for each call it counts, so 18,000 refreshes a day would take 18 % of the Workers Free plan's 100,000 of each, besides each monitor's own alarm and writes. At one user's under 90 a day (83 refreshes and a little planning) it is nothing; past that, the plan is *Running on Cloudflare*'s, and the counts can be kept in memory and written in batches.
 4. **Station search is not an OJP call per keystroke.** The companion asks for stops when a name has been entered, not on each character typed, and each user's searches have limits of their own (#20, which adds the search endpoints to [`api.md`](api.md)). A station list in KV can take stop search off OJP altogether later.
-5. **Situations.** For 0.1.0, the `PtSituation`s in the OJP answers are enough, and no SIRI-SX poller is built. When one is (alerts on disruptions not tied to a refresh), it is one poller for the whole backend, matching each situation to the active trips' stops and lines: the unplanned feed at most once a minute (1,440 of its 3,000 a day), the planned one twice a day. Its feed is one XML of every situation in Switzerland, of a size not documented, so it is measured against the Worker's CPU limit first (#13).
+5. **Situations.** For 0.1.0, the `PtSituation`s in the OJP answers are enough, and no SIRI-SX poller is built. When one is (alerts on disruptions not tied to a refresh), it is one poller for the whole backend, matching each situation to the active trips' stops and lines: the unplanned feed at most once a minute (1,440 of its 3,000 a day), the planned one twice a day. Its feed is one XML of every situation in Switzerland, of a size not documented, so it is measured against the Worker's CPU limit first (*Running on Cloudflare*, *CPU against the OJP answers*).
 
 Who builds it: the monitor, with this interval and the budget, is #32's; serving reads from what the monitor stored is #22's. #20's searches are callers of the budget too.
 
-A token's reads cost no OJP calls once rule 1 holds; what does (a search, a re-plan, a refresh brought forward) has the budget, and searches have per-user limits (#20). So the per-token limit (`TOKEN_LIMIT`, [`api.md`](api.md), *Rate limits*) mostly caps what a leaked or runaway token's accepted requests cost the backend: the rows they write, of the Workers Free plan's 100,000 a day, and the work behind them (#13). It does not cap the requests themselves: one refused with `429` still costs a Worker request and a Durable Object request, and request volume is #13's. Each accepted request writes its token's counter row, and a device's `lastSeenAt` once a minute, so at 30 a minute a token's accepted requests come to 43,200 (43 % of the 100,000 requests a day) and write 44,640 rows (45 %). 12 a minute is proposed: 17,280 requests (17 %) and 18,720 rows (19 %), still 6 times the watch app's poll every 30 s. It is open for the owner, and the constant stays until then.
+A token's reads cost no OJP calls once rule 1 holds; what does (a search, a re-plan, a refresh brought forward) has the budget, and searches have per-user limits (#20). So the per-token limit (`TOKEN_LIMIT`, [`api.md`](api.md), *Rate limits*) mostly caps what a leaked or runaway token's accepted requests cost the backend: the rows they write, of the Workers Free plan's 100,000 a day, and the work behind them (*Running on Cloudflare*). It does not cap the requests themselves: one refused with `429` still costs a Worker request and a Durable Object request, and request volume is sized in *Running on Cloudflare*, *What it costs a month*. Each accepted request writes its token's counter row, and a device's `lastSeenAt` once a minute, so at 30 a minute a token's accepted requests come to 43,200 (43 % of the 100,000 requests a day) and write 44,640 rows (45 %). 12 a minute is proposed: 17,280 requests (17 %) and 18,720 rows (19 %), still 6 times the watch app's poll every 30 s. It is open for the owner, and the constant stays until then.
 
 ## Storage and persistence
 
@@ -128,7 +128,7 @@ The backend is the source of truth for trips and profiles; every other copy is a
 | --- | --- | --- | --- | --- |
 | Backend | Durable Object per user (SQLite storage) | Profile, pace, paired devices and their token hashes, push tokens, saved trips | Until its last device is revoked | Re-pair; saved trips gone |
 | Backend | One Durable Object for pairing (SQLite storage) | Pairing codes in flight, per-address counters | Minutes: a code's life, then the claim window | Pairings in flight start over |
-| Backend | Durable Object per active trip | Timeline, the OJP `Trip` that a refresh sends back, last OJP response hash, alert state | Planned arrival plus a grace period, then deleted | Monitoring stops; watch keeps its cache |
+| Backend | Durable Object per active trip (SQLite storage) | Timeline, the OJP `Trip` that a refresh sends back, last OJP response hash, alert state | Planned arrival plus a grace period, then deleted | Monitoring stops; watch keeps its cache |
 | Backend | One Durable Object for the open data budget (SQLite storage) | The calls made with each key over the last minute and 24 hours | Rolling: older counts are dropped | Counting starts over; the platform's own limits still hold |
 | Backend | KV | Station names and coordinates, formation cache | Refreshed at each timetable change | Rebuilt from open data |
 | Companion | Local database, encrypted | Saved and recurring trips, ticket QR payloads, settings | Until the user deletes them | Restore trips from the backend; tickets re-imported |
@@ -265,24 +265,163 @@ The rule: the watch always shows something true, and says how fresh it is. Stale
 
 Alerts follow the same rule in reverse: an alert fires only on a confirmed change between two fetches, never on a single noisy value.
 
+## Running on Cloudflare
+
+The backend is one Worker with Durable Objects (*Storage and persistence*). This section sets what Cloudflare's limits and prices mean for it, on the Workers Free plan and on Workers Paid: CPU against the OJP answers, the Durable Objects, push, the EU jurisdiction and the monthly cost. Every figure was read on 2026-12-18 from Cloudflare's documentation (*Sources*); the research behind it is #13's. Which plan to run on is open for the owner ([`decisions.md`](decisions.md)).
+
+### The two plans
+
+| | Workers Free | Workers Paid |
+|:--|:--|:--|
+| Price | $0 | $5 a month for the account, the minimum charge, which includes what is below |
+| Worker requests | 100,000 a day, reset at 00:00 UTC | 10 million a month, then $0.30 a million |
+| CPU an invocation | 10 ms | 30 s by default, up to 5 min |
+| CPU billed | none | 30 million ms a month, then $0.02 a million ms |
+| Subrequests an invocation (an OJP call, a push) | 50 | 10,000 by default, configurable higher |
+| Memory an isolate | 128 MB | 128 MB |
+| Durable Object requests, alarm invocations included | 100,000 a day | 1 million a month, then $0.15 a million |
+| Durable Object duration | 13,000 GB-s a day | 400,000 GB-s a month, then $12.50 a million GB-s |
+| SQLite rows read | 5 million a day | 25 billion a month, then $0.001 a million |
+| SQLite rows written; each `setAlarm()` is one | 100,000 a day | 50 million a month, then $1.00 a million |
+| SQLite stored | 5 GB for the account | 5 GB-month, then $0.20 a GB-month |
+
+The Free plan has only SQLite-backed Durable Objects, which is the kind the backend uses (`new_sqlite_classes` in `backend/wrangler.jsonc`).
+
+**Past a limit.**
+
+- **CPU**: an isolate has "some built-in flexibility" for a Worker that runs over "infrequently"; otherwise the caller gets Error 1102, "Worker exceeded resource limits", and the logs show the outcome `exceededCpu`.
+- **Free's Worker requests**: Error 1027 for every request after the 100,000th of the day (or, on a route set to fail open, the request bypasses the Worker, which for an API with no origin behind it is no better).
+- **Free's Durable Object limits**: "further operations on your Durable Objects may fail with an error".
+- Free's daily limits reset at 00:00 UTC, which is 01:00 in Switzerland in winter and 02:00 in summer. Nothing is billed, and nothing degrades in between: a limit reached at 17:00 takes the backend down for the evening's trips. The watch keeps its cached trip with its data age growing (*Reliability and graceful degradation*), and no alert comes.
+
+**Where Cloudflare's pages disagree**, the stricter reading is taken:
+
+1. **A Durable Object's CPU on Free.** The Durable Objects limits page gives "30 seconds (default) / configurable to 5 minutes" with no figure for Free, and on the same page says that Durable Objects "have the same per invocation CPU limits as any Workers do", which on Free is 10 ms. Taken: 10 ms on Free, for a request to an object and for its alarm alike. (The Workers limits page gives 10 ms on Free for a Cron Trigger, and no CPU figure for an alarm.)
+2. **One object's storage on Free.** The limits table gives 10 GB an object with no figure for Free (its footnote limits a Free account to 5 GB in all, which holds besides); the FAQ on the same page says "10 GB on Workers Paid, or 1 GB on the Free plan". Taken: 1 GB an object on Free, within the account's 5 GB. It does not bind: a user is a few KB, a trip some 50 KB.
+
+### CPU against the OJP answers
+
+Waiting on `fetch()` is not CPU time, so of a refresh or a search only reading the answer, compacting it into the timeline and storing it count. No Cloudflare or OJP page gives an answer's size. From a Swiss example answer in the OJP 2.0 repository (VDVde/OJP, `TR_07_response_Delemont_normal.xml`, sample data): about 0.5 KB an intermediate stop, 0.6 KB with live times, and about 1.5 KB of service and boarding and alighting a ride. So, estimated:
+
+- a `TripRefineRequest` for one trip of two rides of 15 stops each, the monitor's refresh: **about 25 KB**;
+- a `TripRequest` of 5 results with situations: **about 140 KB**; a large one, such as six trips of four rides with ten situations, **about 315 KB**.
+
+Leg projections and track sections would multiply these, and stay off (*What one monitored trip costs*).
+
+The parser is #70's choice, not decided here: saxes 6.0.0, a strict streaming parser in plain JavaScript (Workers have no `DOMParser`), fed the answer a chunk at a time, capped at 4 MB (`OJP_MAX_RESPONSE_BYTES`), and skipping the subtrees nothing reads ([`development.md`](development.md)). #70 measured it on the owner's Mac on two of the platform's published example answers, of 74 KB and 244 KB (not the hand-written fixtures in `backend/test/recorded/`, which are 15 to 25 KB): 0.35 ms for 74 KB and 1.1 ms for 244 KB warm, 3.5 ms for a first parse. Cloudflare's machines are slower than the Mac, and the compaction and the store come on top, so these are a lower bound.
+
+| Work | Free (10 ms) | Paid (30 s) |
+|:--|:--|:--|
+| A refresh, about 25 KB | Fits with room | Fits |
+| A search, about 140 to 315 KB | Fits warm by #70's figures; a first parse in a fresh isolate is the tight case | Fits |
+| SIRI-SX, every situation in Switzerland in one XML of a size not documented | Not if it is megabytes | Fits; measured before a poller is built (*The caching rule*, 5) |
+
+**To measure at the first deploy** (#15), from the CPU time each invocation has in Workers Logs (`observability` is on in `backend/wrangler.jsonc`):
+
+1. The CPU of a refresh (the monitor's alarm: parse, compact, store) and of a trip search, separately, first and warm. An `exceededCpu` outcome on either is a finding.
+2. The real size of a refine and of a search answer, for a trip with two transfers at rush hour.
+3. Durable Object duration (GB-s) per user per day, from the dashboard: the uncertain line of the cost (*What it costs a month*).
+4. The CPU of a push: a few native crypto calls, expected well under 1 ms, not measured.
+5. Whether `jurisdiction("eu")` works on the plan deployed (*The EU jurisdiction*).
+
+### Durable Objects
+
+Every object is SQLite-backed: `User`, `Pairings`, a monitor for each active trip, and the open data budget (*Storage and persistence*).
+
+- **Duration** is billed for the object's 128 MB "regardless of actual usage", while it runs, and while it waits on I/O: a pending operation such as an outbound `fetch()` keeps an object in memory for up to 15 minutes. An idle object **eligible for hibernation** hibernates 10 s after its last request or event and is not billed. It is eligible when no `setTimeout` or `setInterval` callback is set, no I/O or promise passed to `waitUntil()` is unfinished and no outbound connection is open, no request is in progress, and it does not use the WebSocket standard API. An idle object that is not eligible stays billed until it is evicted, 70 to 140 s after its last request or event. So:
+  - a monitor's alarm refreshes, stores, sets its next alarm and returns, leaving no timer or promise behind;
+  - every OJP call has a timeout, so that a hung answer cannot hold an object, billed, for 15 minutes: #70's client gives up after 10 s (`OJP_TIMEOUT_MS`), and the monitor's refresh (#32) calls through it;
+  - no object holds a WebSocket. The watch cannot open one, and the companions poll or get a push.
+- **Alarms.** An object has one alarm at a time, and a new `setAlarm()` replaces the one set: so one monitor a trip, which sets its next alarm after each refresh at the interval of *The refresh interval*. An alarm runs at least once, and a handler that throws is retried up to 6 times, with exponential backoff from 2 s. Two rules follow:
+  - **The refresh is idempotent.** An alarm that runs twice, or that finds the last refresh less than 60 s old, stores nothing new and makes no OJP call, and only makes sure its next alarm is set: a trip is still never refreshed more than once a minute (*The caching rule*, 1).
+  - **An OJP failure is not a throw.** The handler catches it, keeps the last good timeline and sets its next alarm by the caching rule's backoff, which the budget counts. A throw would have Cloudflare call again 2 s later, then 4, 8 and so on: faster than any interval, and outside the budget. A throw is for the unexpected.
+- **Requests to one object**: a soft limit of 1,000 a second. Ample for `Pairings`, and for the budget, which every OJP call asks first: at 1,000 users, about one a second on average.
+- **Free's daily limits** that a busy day reaches first are the 100,000 Durable Object requests and the 100,000 rows written, which every token counter, `lastSeenAt`, stored timeline, alarm and budget count takes (*The caching rule*, 3, and the per-token limit below it).
+
+### Push
+
+The backend sends the alerts (*Communication paths*) through two channels. Both work in a Worker with its Web Crypto, which has ECDSA and ECDH on P-256, HKDF, AES-GCM and RSASSA-PKCS1-v1_5, so no native module is needed. Each push is one subrequest; an Android push needs one more for its access token when the one cached in the sending object has expired, so at most hourly an object. Free allows 50 subrequests an invocation.
+
+- **The web app**: Web Push (RFC 8030). The Worker identifies itself with VAPID (RFC 8292), an ES256 JWT (ECDSA on P-256) signed for the origin of each push service, and encrypts the payload in the `aes128gcm` content coding (RFC 8291): ECDH on P-256 against the subscription's `p256dh` key, HKDF with its `auth` secret, then AES-128-GCM. The backend keeps one VAPID key pair, its private key a Worker secret, and each subscription (`endpoint`, `p256dh`, `auth`) in its user's `User` object. On iPhones, browser push reaches only a web app added to the home screen.
+- **The Android app**: Firebase Cloud Messaging's HTTP v1 API. The Worker mints an OAuth access token from a service-account key (an RS256 JWT, RSASSA-PKCS1-v1_5) and reuses it for the hour it lives, cached in the object that sends the push. The service-account key is another Worker secret.
+
+**Payloads carry no route.** A Web Push payload is encrypted end to end, but the push service (Google's, Mozilla's, Apple's) still sees the endpoint, the timing and the size; a Firebase message is readable by Google. So a payload says what happened ("transfer at risk", "platform changed") and the trip's opaque id, and the app fetches the rest from the backend. The privacy notice names the push services.
+
+### The EU jurisdiction
+
+A Durable Object can be created in a jurisdiction, from a subnamespace: `env.USERS.jurisdiction("eu").idFromName(userId)`. It then "only run[s] and store[s] data within" the EU. The jurisdictions are `eu`, `us` and `fedramp`; there is no Swiss one, and the page does not say where Switzerland falls.
+
+- **What it covers**: the objects and their SQLite storage, so the profile, devices and push subscriptions in `User`, the trip timelines in the monitors, the pairing codes and the budget.
+- **What it does not**:
+  - The Worker in front, which runs in the data centre nearest the caller (for Swiss users, mostly in Switzerland). Workers "may still access Durable Objects constrained to a jurisdiction from anywhere in the world".
+  - Each `DurableObjectId`, which "will be logged outside of the specified jurisdiction for billing and debugging purposes". Workers Logs and analytics are not mentioned, so they are taken as not covered either (an inference, not the page's words). So the logs carry no trip or personal data, with a jurisdiction or without one (*Security and privacy*).
+  - KV, which holds no user data (station names, formation).
+  - The push services (*Push*).
+- **Without it**, an object is created near the first request for it: for Swiss users almost always in Europe, but not guaranteed, a trip created abroad for one. A `locationHint` such as `weur` is "a best effort and not a guarantee".
+- **Ids depend on it.** The same name gives one id inside a jurisdiction and another outside it, and objects "do not currently change locations after they are created". The backend names its objects (`idFromName(userId)` and `idFromName("pairings")` in `backend/src/api.ts`), so moving to `eu` later means migrating every `User` object (the trip monitors, `Pairings` and the budget hold minutes or hours of state, and can be left to end or start over), or every user pairing again. **It is decided before 0.1.0 has users** ([`decisions.md`](decisions.md)); adopting it is then a change to `users()` and `pairings()` in `backend/src/api.ts`, and to wherever the monitors' and the budget's ids are made.
+- **Cost**: neither the Durable Objects pricing page nor the Workers pricing page mentions a surcharge, and neither they nor the data location page say whether a jurisdiction is available on the Free plan. Checked at the first deploy. Between Switzerland and an EU data centre, the latency added is a few milliseconds at most (estimated, not measured).
+- **The FADP** (for the owner, not legal advice): personal data may go abroad to the states the Federal Council lists as adequate (Annex 1 of the Data Protection Ordinance), or elsewhere with safeguards such as data protection clauses. The EU states are on the list. The USA has been since 15 September 2024, for organisations certified under the Swiss-US Data Privacy Framework, which Cloudflare states it is (to be checked on the framework's list). So the jurisdiction is not what makes the backend lawful, but it lets the privacy notice say "stored in the EU" without conditions, with what it does not cover said beside it.
+
+### What it costs a month
+
+Per user a day, with the design as it stands:
+
+- two direct trips of 30 minutes, refreshed at the adaptive interval: about 83 refreshes (*The refresh interval*), each an alarm and a call to the budget;
+- the watch app open for 45 minutes around each trip (the 15 before its departure and the 30 of the ride), fetching every 30 s: 180 requests;
+- the face, every 5 minutes all day: 288 requests;
+- the web app: about 20 requests.
+
+That is about 490 Worker requests a day, of which the face makes 288. A month is 30 days below.
+
+| | One user | 1,000 users |
+|:--|--:|--:|
+| Worker requests | about 14,700 | about 14.7 million |
+| Durable Object requests: two a Worker request (the `User` that authorises it, the object it reads), two a refresh (the alarm, the budget) | about 34,000 | about 34 million |
+| Rows written: a token counter a request, a `lastSeenAt` at most once a minute, and a timeline, an alarm and a budget count a refresh | about 34,000 | about 34 million |
+| Durable Object duration: about 1 s a refresh waiting on OJP, about 50 ms a read | about 510 GB-s (17 a day) | about 510,000 GB-s |
+| Worker CPU, at about 1.5 ms a request (not measured) | about 22,000 ms | about 22 million ms |
+| **Workers Free** | **$0**: about 1.2 % of the tightest daily limit | **Not possible**: about 490,000 Worker requests a day against 100,000 |
+| **Workers Paid** | **$5**, the minimum | **about $13**: $5, Worker requests $1.40, Durable Object requests $5.00, duration $1.40; CPU, rows read and written, and storage within what is included |
+
+- **The face's polling** is the largest share: polling only around trips (from the monitor's start, 60 minutes before the first departure, to the arrival) cuts its 288 requests to about 36, and the day's 490 to about 240. At 1,000 users the Worker requests then fall within the 10 million included, and Paid comes to about $8. How often the face fetches is #60's, and the choice is open for the owner ([`decisions.md`](decisions.md)).
+- **Duration is the uncertain line.** If objects did not hibernate (a timer left set, say), each request would hold its object for 70 to 140 s, about 100 s on average: the `User` object for each of the face's polls, and it and the monitor throughout a trip, about 5,000 GB-s a user a day; up to about 9,000 if each read held a second object too. One user would still fit Free's 13,000 a day and Paid's included 400,000 a month, but 1,000 users would cost about $2,000 to $3,400 a month. Measured with one user first (*CPU against the OJP answers*, item 3).
+- **For 1,000 users, Cloudflare is not the cost**: the open data is. The free OJP key carries about 130 users at the adaptive interval (*The refresh interval*).
+
+### The plan
+
+Free carries one user by volume, under 2 % of each daily limit. Against it: 10 ms of CPU is close for a search on a first parse, and likely too little for SIRI-SX if its feed is megabytes (not polled in 0.1.0); a Free limit, once reached, fails until 01:00 or 02:00 Swiss time, in the middle of a trip day; and whether the EU jurisdiction works on Free is not documented. **Recommended: develop on Free, and run the deployment the owner rides with on Workers Paid, $5 a month, from 0.1.0.** It is open for the owner ([`decisions.md`](decisions.md)).
+
+The design needs no change for Paid. Whatever the plan, it holds to these:
+
+- the monitors stay eligible for hibernation, and every OJP call has a timeout;
+- the alarm's refresh is idempotent, and an OJP failure is caught, not thrown;
+- logs carry no trip or personal data;
+- push payloads carry no route;
+- the jurisdiction is chosen before there are users.
+
 ## Security and privacy
 
-The only secret the system holds is the open data API key, and it never leaves the backend. Everything else is the user's movement data, which is kept briefly and never sold or analysed.
+The system's secrets are the backend's: the open data API keys and the push credentials, and none of them leaves the backend. Everything else is the user's movement data, which is kept briefly and never sold or analysed.
 
 - **API key**: a Worker secret, never in this repository. Anyone running their own backend brings their own opentransportdata key. Watch and phone never see it, so a decompiled `.prg` or APK leaks nothing.
+- **Push credentials**: the VAPID private key that signs web pushes and the Firebase service-account key that mints the Android app's access tokens (*Push*), Worker secrets too, never in this repository. Anyone running their own backend makes their own; the web app gets only the VAPID public key, which is not a secret.
 - **Identity without accounts**: the watch app shows a six-character pairing code; the companion enters it; the backend issues one bearer token per device. The watch collects its own token with a claim secret it got with the code, so the code alone, seen over someone's shoulder, never yields the watch's token. The backend stores only each token's hash. Revoking a device deletes its token. The flow and the endpoints are in [`api.md`](api.md); how the watch face pairs is open (#61).
 - **Transport**: HTTPS only. Every request carries its token in the `Authorization` header, never in the URL, because URLs end up in logs.
 - **Abuse limits**: per-token rate limits in the Worker cap what a leaked token costs the backend; the API key's quota is protected by the caching rule and the backend-wide budget (*Open data: limits, refresh and caching*); pairing is limited per client address and, for wrong codes, globally ([`api.md`](api.md), *Rate limits*).
-- **Data minimisation**: trips are deleted after arrival plus a grace period; no location history is stored anywhere; logs hold no coordinates.
+- **Data minimisation**: trips are deleted after arrival plus a grace period; no location history is stored anywhere; logs hold no coordinates, and no trip or personal data, since Cloudflare's logs are taken as not covered by a jurisdiction and each object's id is logged outside it (*The EU jurisdiction*); push payloads carry no route (*Push*).
 - **Tickets**: never sent to the backend. The Android app extracts the QR payload from the ticket PDF and sends it to the watch over the Mobile SDK link; the watch stores the payload, never an image, and draws the code itself ([`ticket-qr.md`](ticket-qr.md)).
-- **Swiss law**: travel patterns are personal data under the Swiss Federal Act on Data Protection (FADP), so a hosted public version needs a privacy notice stating what is kept and for how long.
+- **Swiss law**: travel patterns are personal data under the Swiss Federal Act on Data Protection (FADP), so a hosted public version needs a privacy notice stating what is kept, for how long and where. Where depends on the EU jurisdiction, which is open for the owner (*The EU jurisdiction*).
 
 ## Sources
 
 - [Open Journey Planner 2.0, opendata.swiss](https://ckan.opendata.swiss/perma/ojp2-0@oevch)
 - opentransportdata.swiss, read 2026-12-18: [Limits and costs](https://opentransportdata.swiss/en/limits-and-costs/) (no date on the page; the OJP limits valid from 2023-01-01, SIRI-SX's from 2026-06-30), [Terms of use](https://opentransportdata.swiss/en/terms-of-use/) (no version or date), [How to access the APIs with keys](https://opentransportdata.swiss/en/howto-access-apis/) (one key per API), the cookbook's [TripRefineRequest 2.0](https://opentransportdata.swiss/cookbook/open-journey-planner-ojp-landing-page/ojptriprefinerequest-2-0/) and [GTFS-RT](https://opentransportdata.swiss/en/cookbook/gtfs-rt/) pages
 - The OJP 2.0 schema, [VDVde/OJP](https://github.com/VDVde/OJP): `OJP_Trips.xsd` (a trip's `Cancelled` and `Infeasible`, `RefineLegRef`, the refine's parameters), `OJP_JourneySupport.xsd` (a service's `Cancelled`, `NotServicedStop`, `IncludeSituationsContext`), `OJP_PlaceSupport.xsd` (`PlannedQuay`, `EstimatedQuay`)
-- #12 (the research behind *Open data: limits, refresh and caching*) and #13 (Cloudflare's limits)
+- #12 (the research behind *Open data: limits, refresh and caching*) and #13 (the research behind *Running on Cloudflare*)
+- Cloudflare, read 2026-12-18 (each page's own last-modified date in brackets): [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) (2026-12-17), [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/) (2026-12-08), [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/) (2026-12-11), [Durable Objects limits](https://developers.cloudflare.com/durable-objects/platform/limits/) (2026-11-13), [Durable Object lifecycle](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/) (2026-10-30), [Alarms](https://developers.cloudflare.com/durable-objects/api/alarms/) (2026-11-18), [Data location](https://developers.cloudflare.com/durable-objects/reference/data-location/) (2026-06-26), [Web Crypto](https://developers.cloudflare.com/workers/runtime-apis/web-crypto/) (2026-11-21)
+- Web Push: [RFC 8030](https://www.rfc-editor.org/rfc/rfc8030), [RFC 8291](https://www.rfc-editor.org/rfc/rfc8291) (message encryption), [RFC 8292](https://www.rfc-editor.org/rfc/rfc8292) (VAPID)
+- The OJP 2.0 example answer the sizes are estimated from: [VDVde/OJP, `examples/functions/trip/TR_07_response_Delemont_normal.xml`](https://github.com/VDVde/OJP/blob/master/examples/functions/trip/TR_07_response_Delemont_normal.xml)
+- FDPIC, [Cross-border transfer of personal data](https://www.edoeb.admin.ch/en/cross-border-transfer-of-personal-data) (read 2026-12-18, no date on the page); the list of adequate states is Annex 1 of the [Data Protection Ordinance](https://www.fedlex.admin.ch/eli/cc/2022/568/en)
 - [Complications, Connect IQ developer guide](https://developer.garmin.com/connect-iq/articles/core-topics/Complications.html)
 - [Toybox.Complications API reference](https://developer.garmin.com/connect-iq/api-docs/Toybox/Complications.html)
 - [Connect IQ SDK 8.1.0 announcement](https://forums.garmin.com/developer/connect-iq/b/news-announcements/posts/connect-iq-sdk-8-1-0-now-available)
