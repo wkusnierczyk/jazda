@@ -124,13 +124,15 @@ A token's reads cost no OJP calls once rule 1 holds; what does (a search, a re-p
 
 The watch app and the face each fetch the active trip for themselves (*Communication paths*), and nothing they read changes faster than the trip monitor refreshes it (*The refresh interval*): a read between two refreshes returns the same `rev` and `fetchedAt`, so a fetch timed faster than the refreshes is a request for nothing. Each tier therefore times its fetches from the monitor's schedule, and judges the data age (the clock less `fetchedAt`, [`trip-timeline.md`](trip-timeline.md)) against what its own cadence allows.
 
-A fetch is a request the Garmin Connect app carries for the watch, over Bluetooth to the phone and on from there. What one costs the watch's battery, and the phone's, is not measured: the only battery figure for a device app is a game at a 50 ms timer, about 6 % an hour on the epix Pro (Gen 2) (garmin-playbook, `reference/performance.md`, *A device app's memory and battery on the watch*). #36 measures the cadence set here.
+**The monitored span** is when the monitor refreshes a trip: from its activation, but no earlier than 60 minutes before the first departure, to the last arrival (*The refresh interval*). The watch does not know when a trip was activated, so where it needs the span it takes it from the stored trip's expected times: from 60 minutes before the first departure to the last arrival.
+
+A fetch is a request the Garmin Connect app carries for the watch, over Bluetooth to the phone and on from there; `makeWebRequest` also works over Wi-Fi on a watch that has it (SDK 9.3.1, `Toybox.Communications`), which is not relied on. What a fetch costs the watch's battery, and the phone's, is not measured: the only battery figure for a device app is a game at a 50 ms timer, about 6 % an hour on the epix Pro (Gen 2) (garmin-playbook, `reference/performance.md`, *A device app's memory and battery on the watch*). #36 measures the cadence set here.
 
 ### What the watch reads
 
 The watch's read of the active trip is #22's ([`api.md`](api.md)). Beside the timeline, the watch expects from it:
 
-- **`refreshAt`**: when the monitor's next refresh is due, in Unix seconds like the timeline's times. It is the time the monitor's alarm is set for, as the budget or a backoff may have stretched it (*The caching rule*, 3). Before the monitor's start, 60 minutes before the first departure, it is that start; after the last arrival, and with no active trip, there is none.
+- **`refreshAt`**: when the monitor's next refresh is due, in Unix seconds like the timeline's times. It is the time the monitor's alarm is set for, as the budget or a backoff may have stretched it (*The caching rule*, 3). Before the monitored span it is the span's start; after the last arrival, and with no active trip, there is none.
 - **No active trip as an answer**, a `200` with no trip, not an error status: the watch may not be handed an error's body ([`api.md`](api.md), *Conventions*), and it must tell "no trip" from a failure.
 
 `makeWebRequest` hands its callback the status code and the body, never the headers (SDK 9.3.1, `Toybox.Communications`), so `refreshAt` must be in the body; for the same reason the watch never sees a `429`'s `retry-after`. It stays out of the timeline: it changes with every refresh and says nothing about the trip, so the contract and the trip the watch stores are unchanged.
@@ -147,7 +149,7 @@ The app fetches only while it is open (it has no background service), one reques
 | A failure: a negative code, a `5xx`, a `429` | 30 s after it, then 60 s, 120 s and 240 s after each further failure in a row, then every 5 minutes until an answer comes. A `429` starts at 60 s |
 | A `401` | None: the token is no longer valid, and the app pairs again ([`api.md`](api.md), *Pairing*) |
 
-**No connection, no request.** Before each fetch the app reads `System.getDeviceSettings().connectionAvailable` (API level 3.0.0), which says whether any link to the phone is up. While it is false the app sends nothing, reads it again every 30 s, which costs no request, and sends the fetch that is due as soon as it is true. `makeWebRequest` would answer `BLE_CONNECTION_UNAVAILABLE` (-104) anyway; not asking saves the attempt.
+**No connection, no request.** Before each fetch the app reads `System.getDeviceSettings().connectionAvailable` (API level 3.0.0), which says whether any communication channel is up: Bluetooth to the phone, or Wi-Fi. While it is false the app sends nothing, reads it again every 30 s, which costs no request, and sends the fetch that is due as soon as it is true.
 
 A fetch that comes before the refresh has landed gets the same `fetchedAt` and a `refreshAt` already past, so the 30 s floor times the next one. With the app open from 15 minutes before a direct ride of 30 minutes to its arrival, it fetches about once a refresh, about 33 times (*The refresh interval*) and a few more where it came too early, against 90 at a fixed 30 s. It never fetches more than twice a minute. Once the trip has arrived the monitor stops and `refreshAt` with it, so the app falls back to every 5 minutes for as long as it stays open, which shows the next trip once one is made active. Closing the app stops its fetches.
 
@@ -155,37 +157,44 @@ A fetch that comes before the refresh has landed gets the same `fetchedAt` and a
 
 The face fetches only from its background service, woken by a temporal event: one registered at a time, a `Moment` (once) or a `Duration` (repeated), never sooner than 5 minutes after the last one, and a `Moment` earlier than that throws `InvalidBackgroundTimeException` (SDK 9.3.1, `Toybox.Background`). A 2-hour event ran on the dot all night on an epix Pro (Gen 2) (garmin-playbook, `reference/storage.md`, *The background service*). A run makes one request and exits: two in one run lowered how large an answer the service could take (#11).
 
-So the face fetches at most every 5 minutes. How often outside a trip is open for the owner ([`decisions.md`](decisions.md)):
+So the face fetches at most every 5 minutes. How often outside a trip is open for the owner ([`decisions.md`](decisions.md)). `L` below is `Background.getLastTemporalEventTime()`, the time the current run was triggered, and no run is ever registered sooner than `L` plus 5 minutes:
 
 | | Around trips (recommended) | All day |
 |:--|:--|:--|
 | How | Each run registers the next as a `Moment`, as below | One repeating `Duration` of 5 minutes, registered once |
-| From the monitor's start (60 minutes before the first departure) to the arrival | At `refreshAt` plus 15 s, but no sooner than 5 minutes after this run: just after each refresh while the monitor refreshes every 5 minutes, then every 5 minutes | Every 5 minutes |
-| At other times: no active trip, a trip whose monitor has not started, a trip arrived | At `refreshAt` plus 15 s, but no later than 15 minutes after this run | Every 5 minutes |
-| After a failure | 5 minutes after this run within the monitored span, as the stored trip has it; 15 minutes otherwise | Every 5 minutes |
+| In the monitored span, by the stored trip | At `refreshAt` plus 15 s, between `L` plus 5 and `L` plus 6 minutes: just after each refresh while the monitor refreshes every 5 minutes, then every 5 minutes; a refresh the backend stretches further delays the face by a minute at most | Every 5 minutes |
+| Outside it: no active trip, a trip whose span has not begun, a trip arrived | At `refreshAt` plus 15 s, between `L` plus 5 and `L` plus 15 minutes | Every 5 minutes |
+| No `refreshAt`, or a failure | `L` plus 5 minutes in the span, `L` plus 15 minutes outside it | Every 5 minutes |
 | Fetches a day, two direct rides of 30 minutes | About 120: 18 in each trip's 90 monitored minutes, 84 in the other 21 hours | 288 |
 | A trip made active, or changed, outside its monitored span reaches the face | Up to 15 minutes later | Up to 5 minutes later |
 
 Around trips, a trip made active 20 minutes before its departure can thus reach the face up to 15 minutes later, its leave-in countdown with it; the watch app shows it as soon as it is opened. The 15 minutes is the knob: 30 makes about 78 fetches a day, 60 about 57, each with that much more delay. Fetching less between the watch's sleep and wake times would save some 30 more; it is not proposed.
 
-**Who registers.** Around trips, the service registers its own next run before it calls `Background.exit()`, taking "5 minutes after this run" from `Background.getLastTemporalEventTime()`, the time this run was triggered. The SDK's pages do not say whether a background service may call `registerForTemporalEvent`, so #31 checks it first, in the simulator and on the watch. If it may not, the service passes the next time to the face in `Background.exit()`, and the face registers it in `onBackgroundData()`. Either way the face, at its start, registers a run when none is registered or a registered `Moment` has passed (a new install, a lost registration): at once, or 5 minutes after the last run if that is later.
+**Who registers, around trips.** A one-off `Moment` that is never followed by another stops the face's fetches for good, so every path leaves one registered:
+
+- **The service, first thing in each run**, registers the run that follows a failure (`L` plus 5 minutes in the span, 15 outside it), before it makes its request. A run the system ends mid-request (a service may be ended at any time, and after 30 s; SDK 9.3.1, *Background Services*), or a request that never answers, still leaves a next run. Once the answer comes, the service registers the computed time in its place, and then calls `Background.exit()`.
+- **The face, at its start**, registers a run when none is registered or a registered `Moment` has passed (a new install, a lost registration): at once, or at `L` plus 5 minutes if that is later.
+- **Whether a background service may call `registerForTemporalEvent`** the SDK's pages do not say, so #31 checks it first, in the simulator and on the watch. If it may not, the face falls back to a repeating `Duration`: 5 minutes during the span and 15 outside it, which the face switches at its start and in `onBackgroundData()`. `onBackgroundData()` comes at once only while the face is running, otherwise at its next start, so a switch can come late; but a repeating event never stops, so a late switch costs fetches, never all of them.
 
 ### When the data counts as old
 
-The data age is always shown (*Reliability and graceful degradation*). It turns amber only in the monitored span, from 60 minutes before the first departure to the last arrival (the watch takes both from the stored trip's expected times), when the trip is expected to be live; and only once the age has passed what one missed fetch can leave on that tier, so that amber means at least two in a row were missed. One missed is routine (a tunnel, a phone a moment out of range); two are worth a look. Before the span the trip stands as it was planned or last refreshed, and its age is shown plain, never amber.
+The data age is always shown (*Reliability and graceful degradation*). It turns amber only in the monitored span, when the trip is expected to be live, and only once the counted age has passed what one missed fetch can leave on that tier and in that phase, so that amber means at least two in a row were missed. One missed is routine (a tunnel, a phone a moment out of range); two are worth a look. Before the span the trip stands as it was planned or last refreshed, and its age is shown plain, never amber.
 
-| Tier and span | Age in normal use | One fetch missed leaves | Amber past |
+**The counted age** is the clock less the latest of: `fetchedAt`; the start of the current phase in the table below; and `got`, when the watch first stored this trip (*On the watch: small values*). The age shown is still the clock less `fetchedAt`; only the colour uses the counted one. So a trip activated within its span, whose first answer may still carry its search's `fetchedAt`, or a phase whose shorter threshold the data's age already passes as it begins, is not amber before the tier has had its chance to fetch.
+
+| Tier and phase | Age in normal use | One fetch missed leaves | Amber past |
 |:--|:--|:--|:--|
+| Watch app, from 60 to 15 minutes before the first departure: a refresh every 5 minutes, read 15 s after | Up to about 5.5 min | Up to about 10.5 min | 12 min |
 | Watch app, from 15 minutes before the first departure to the arrival: a refresh every 60 or 120 s, read 15 s after | Up to about 2.5 min | Up to about 4.5 min | 5 min |
-| Watch app, from the monitor's start to 15 minutes before the first departure: a refresh every 5 minutes | Up to about 5.5 min | Up to about 10.5 min | 12 min |
-| Watch face, from the monitor's start to the arrival: a fetch every 5 minutes, of data up to 2 minutes old | Up to 7 min | Up to 12 min | 12 min |
+| Watch face, from 60 to 15 minutes before the first departure: a refresh every 5 minutes and a fetch every 5, just after it around trips, at any point all day | Up to about 5.5 min around trips, 10 all day | Up to about 10.5 min, 15 all day | 15 min |
+| Watch face, from 15 minutes before the first departure to the arrival: a fetch every 5 minutes, of data up to 2 minutes old | Up to 7 min | Up to 12 min | 12 min |
 
-The face has one threshold, since its 5 minutes between runs, more than the backend's interval, sets its age. The countdowns, times and phase keep running from the stored trip whatever its age: the age says how far to trust them.
+The face's thresholds are higher than the app's because its 5 minutes between runs, more than the backend's interval, set its age. The countdowns, times and phase keep running from the stored trip whatever its age: the age says how far to trust them.
 
-**What "phone away" shows.**
+**What "offline" shows.**
 
-- **The watch app**: "No phone" beside the data age as soon as `connectionAvailable` is false, until it is true again; the age turns amber by the table.
-- **The face**: "No phone" beside the data age once a run's request has failed with `BLE_CONNECTION_UNAVAILABLE` (-104), until a run's request succeeds. The service records the outcome in `tripFetch` (*On the watch: small values*), written only when it changes, so a phone away all day costs one write; the face reads it in `onStorageChanged()`, never in `onUpdate()`.
+- **The watch app**: "Offline" beside the data age as soon as `connectionAvailable` is false, until it is true again; the age turns amber by the table.
+- **The face**: "Offline" beside the data age while the service's last request failed with `BLE_CONNECTION_UNAVAILABLE` (-104), "no BLE connection is available"; any other outcome, a failure included, means the request got past the watch, and clears it. The service records the outcome in `tripFetch` (*On the watch: small values*), written only when it changes, so a phone away all day costs one write; the face reads it in `onStorageChanged()`, never in `onUpdate()`.
 - **Any other failure** (the backend down, open data down, a timeout) shows only the age growing, amber in time: the user can do nothing about it but trust the times less.
 
 ## Storage and persistence
@@ -214,11 +223,11 @@ So every value the watch stores is a few hundred bytes at most, free memory is c
 
 | Key | Value | Size |
 |:--|:--|:--|
-| `trip` | The index: `v`, `tripId`, `rev` and `fetchedAt` from the timeline; `g`, the generation, raised by one at each switch to new legs and never reset while the app is installed; `n`, how many values generation `g` has (0: no trip, and the header is the ended trip's, below); `m`, how many the other set may still hold | about 80 bytes |
+| `trip` | The index: `v`, `tripId`, `rev` and `fetchedAt` from the timeline; `got`, when this store first held this `tripId` (kept while the `tripId` stays, for *When the data counts as old*); `g`, the generation, raised by one at each switch to new legs and never reset while the app is installed; `n`, how many values generation `g` has (0: no trip, and the header is the ended trip's, below); `m`, how many the other set may still hold | about 95 bytes |
 | `trip.<s>.<i>` | Value `i` (from 0) of set `s`, where the set in use is `g` mod 2: one leg as the contract has it, plus `g` and `leg` (its index in `legs`). A ride's stops are split into runs, one value each, every run repeating the ride's own fields | 55 to 280 bytes for the [fixtures](../contract/fixtures/); about 510 at the most (below) |
 | `tripWrite` | Why a write did not complete: `code`, `g` (the generation it was writing), `rev`, `at`, `free`. Absent after a write that did | under 80 bytes |
 | `tripRepair` | The face's store only (#31): its request to write the trip whole, the `g` of an index it found torn (*Reading*) | a number |
-| `tripFetch` | The face's store only (#31): how the service's last request ended, `code` and `at`, written by the service only when the outcome changes; the face shows "No phone" while `code` is `BLE_CONNECTION_UNAVAILABLE` (*When the data counts as old*) | under 40 bytes |
+| `tripFetch` | The face's store only (#31): how the service's last request ended, `code` and `at`, written by the service only when the outcome changes; the face shows "Offline" while `code` is `BLE_CONNECTION_UNAVAILABLE` (*When the data counts as old*) | under 40 bytes |
 | `tickets` | The tickets: `[slot, until, label]` each, at most four, a `label` of at most 32 characters (the Android app shortens it) | under 350 bytes |
 | `ticket.<k>` | The QR payload in ticket slot `k` (0 to 3), a `ByteArray` of at most 360 bytes; an SBB ticket's is about 330 ([`ticket-qr.md`](ticket-qr.md)) | up to 360 bytes |
 
@@ -294,7 +303,7 @@ What the face shows:
 - **A leave-in of 0 or less** (so never "Leave in 0 min"), **or no walk first** (or a `min` of 0): the departure itself (platform, time, delay, minutes to it).
 - **A Disrupted trip** ([`trip-timeline.md`](trip-timeline.md), *Phase*): no leave-in at all, whatever disrupts it, a later transfer predicted missed included. The trip as planned no longer holds, and the Disrupted state says what now ([`vision.md`](vision.md)).
 
-The countdown is only as fresh as the timeline: the face's data age, amber past 12 minutes (*When the data counts as old*), applies to it as to every time it shows.
+The countdown is only as fresh as the timeline: the face's data age, with its amber thresholds (*When the data counts as old*), applies to it as to every time it shows.
 
 Why only the planned walk on the face: a countdown that jumps between two methods, as some other app's GPS happens to have run or not, would be harder to read than one that is always the planned walk. The backend could send the leave time instead, but the face derives it from two fields it already has, and a countdown from where the user is would need the watch's position sent to the backend, against the data minimisation of *Security and privacy*.
 
@@ -324,7 +333,7 @@ The rule: the watch always shows something true, and says how fresh it is. Stale
 | Failure | What the user sees | Design response |
 | --- | --- | --- |
 | Tunnel, no signal, phone in flight mode | Times keep counting; a data-age marker ("live 4 min ago"), amber once two fetches in a row are missed (*When the data counts as old*) | Timeline cached on the watch; progress by time interpolation |
-| Phone disconnected from the watch | Same as above, with "No phone" beside the marker; amber past 5 min in the watch app near and on the ride, past 12 min on the face | No dependency on the companion during the ride; the app sends nothing while no connection is up |
+| Phone disconnected from the watch | Same as above, with "Offline" beside the marker; amber past 5 min in the watch app near and on the ride, past 12 or 15 min on the face (*When the data counts as old*) | No dependency on the companion during the ride; the app sends nothing while no connection is up |
 | Operator publishes no real-time for a leg | "Timetable only" on that leg | `realtime: false` per leg |
 | Open data API down or rate-limited | Last known state, data age grows | Backend serves the last good timeline; backs off and retries |
 | Backend down | Watch keeps the cached trip; no alerts | The watch-side risk check is the fallback |
@@ -496,7 +505,7 @@ The system's secrets are the backend's: the open data API keys and the push cred
 - [Connect IQ SDK 8.1.0 announcement](https://forums.garmin.com/developer/connect-iq/b/news-announcements/posts/connect-iq-sdk-8-1-0-now-available)
 - [Garmin forum: background phone messages on real devices](https://forums.garmin.com/developer/connect-iq/f/discussion/433940/does-background-registerforphoneappmessageevent-actually-wake-a-watch-app-on-real-devices-fr265-ciq-5-2)
 - [Toybox.Application.Storage API reference](https://developer.garmin.com/connect-iq/api-docs/Toybox/Application/Storage.html)
-- [Toybox.Background API reference](https://developer.garmin.com/connect-iq/api-docs/Toybox/Background.html) (temporal events: one at a time, 5 minutes apart, a `Moment` or a `Duration`), [Toybox.Communications](https://developer.garmin.com/connect-iq/api-docs/Toybox/Communications.html) (`makeWebRequest`'s callback gets the code and the body; `BLE_CONNECTION_UNAVAILABLE`) and [Toybox.System.DeviceSettings](https://developer.garmin.com/connect-iq/api-docs/Toybox/System/DeviceSettings.html) (`connectionAvailable`), SDK 9.3.1
+- [Toybox.Background API reference](https://developer.garmin.com/connect-iq/api-docs/Toybox/Background.html) (temporal events: one at a time, 5 minutes apart, a `Moment` or a `Duration`), [Toybox.Communications](https://developer.garmin.com/connect-iq/api-docs/Toybox/Communications.html) (`makeWebRequest`'s callback gets the code and the body, over Bluetooth or Wi-Fi; `BLE_CONNECTION_UNAVAILABLE`) and [Toybox.System.DeviceSettings](https://developer.garmin.com/connect-iq/api-docs/Toybox/System/DeviceSettings.html) (`connectionAvailable`), SDK 9.3.1
 - [Heartrate Time #15](https://github.com/wkusnierczyk/garmin-heartrate-time/issues/15), where the limits of *On the watch: small values* were measured on an epix Pro (Gen 2) 47 mm; recorded in the owner's garmin-playbook (`reference/storage.md`, `reference/performance.md`)
 - [Toybox.Position API reference](https://developer.garmin.com/connect-iq/api-docs/Toybox/Position.html) and [Manifest and Permissions](https://developer.garmin.com/connect-iq/core-topics/manifest-and-permissions/), on who may start the GPS and what a fix's `when` and `accuracy` say (SDK 9.3.1)
 - [Garmin forum: watch face communication only from background](https://forums.garmin.com/developer/connect-iq/f/discussion/6150/check-for-companionapp-from-watchface)
