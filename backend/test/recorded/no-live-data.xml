@@ -1,0 +1,536 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sample data, written by hand in the shape of an OJP 2.0 answer from opentransportdata.swiss:
+     the stops, references, lines and times are invented (docs/development.md). -->
+<OJP xmlns:siri="http://www.siri.org.uk/siri" xmlns="http://www.vdv.de/ojp" version="2.0">
+  <OJPResponse>
+    <siri:ServiceDelivery>
+      <siri:ResponseTimestamp>2026-03-12T16:57:00.0923811+01:00</siri:ResponseTimestamp>
+      <siri:ProducerRef>SAMPLE</siri:ProducerRef>
+      <OJPTripDelivery>
+        <siri:ResponseTimestamp>2026-03-12T16:57:00.0923811+01:00</siri:ResponseTimestamp>
+        <siri:RequestMessageRef>sample-request-no-live-data</siri:RequestMessageRef>
+        <siri:DefaultLanguage>de</siri:DefaultLanguage>
+        <CalcTime>412</CalcTime>
+        <TripResponseContext>
+          <Places>
+            <Place>
+              <StopPlace>
+                <StopPlaceRef>sample:3101</StopPlaceRef>
+                <StopPlaceName>
+                  <Text xml:lang="de">Seeburg</Text>
+                </StopPlaceName>
+              </StopPlace>
+              <Name>
+                <Text xml:lang="de">Seeburg</Text>
+              </Name>
+              <GeoPosition>
+                <siri:Longitude>8.21477</siri:Longitude>
+                <siri:Latitude>47.10356</siri:Latitude>
+              </GeoPosition>
+            </Place>
+            <Place>
+              <StopPoint>
+                <siri:StopPointRef>sample:3101:3</siri:StopPointRef>
+                <StopPointName>
+                  <Text xml:lang="de">Seeburg</Text>
+                </StopPointName>
+                <ParentRef>sample:3101</ParentRef>
+              </StopPoint>
+              <Name>
+                <Text xml:lang="de">Seeburg</Text>
+              </Name>
+              <GeoPosition>
+                <siri:Longitude>8.21477</siri:Longitude>
+                <siri:Latitude>47.10356</siri:Latitude>
+              </GeoPosition>
+            </Place>
+            <Place>
+              <StopPoint>
+                <siri:StopPointRef>sample:1103:6</siri:StopPointRef>
+                <StopPointName>
+                  <Text xml:lang="de">Bergdorf</Text>
+                </StopPointName>
+                <ParentRef>sample:1103</ParentRef>
+              </StopPoint>
+              <Name>
+                <Text xml:lang="de">Bergdorf</Text>
+              </Name>
+              <GeoPosition>
+                <siri:Longitude>7.71180</siri:Longitude>
+                <siri:Latitude>47.06412</siri:Latitude>
+              </GeoPosition>
+            </Place>
+            <Place>
+              <StopPoint>
+                <siri:StopPointRef>sample:1103:C</siri:StopPointRef>
+                <StopPointName>
+                  <Text xml:lang="de">Bergdorf</Text>
+                </StopPointName>
+                <ParentRef>sample:1103</ParentRef>
+              </StopPoint>
+              <Name>
+                <Text xml:lang="de">Bergdorf</Text>
+              </Name>
+              <GeoPosition>
+                <siri:Longitude>7.71131</siri:Longitude>
+                <siri:Latitude>47.06398</siri:Latitude>
+              </GeoPosition>
+            </Place>
+            <Place>
+              <StopPoint>
+                <siri:StopPointRef>sample:3102:1</siri:StopPointRef>
+                <StopPointName>
+                  <Text xml:lang="de">Dorfplatz</Text>
+                </StopPointName>
+                <ParentRef>sample:3102</ParentRef>
+              </StopPoint>
+              <Name>
+                <Text xml:lang="de">Dorfplatz</Text>
+              </Name>
+              <GeoPosition>
+                <siri:Longitude>7.75820</siri:Longitude>
+                <siri:Latitude>47.03511</siri:Latitude>
+              </GeoPosition>
+            </Place>
+            <Place>
+              <StopPoint>
+                <siri:StopPointRef>sample:3103:1</siri:StopPointRef>
+                <StopPointName>
+                  <Text xml:lang="de">Alpweid</Text>
+                </StopPointName>
+                <ParentRef>sample:3103</ParentRef>
+              </StopPoint>
+              <Name>
+                <Text xml:lang="de">Alpweid</Text>
+              </Name>
+              <GeoPosition>
+                <siri:Longitude>7.79203</siri:Longitude>
+                <siri:Latitude>47.01944</siri:Latitude>
+              </GeoPosition>
+            </Place>
+          </Places>
+        </TripResponseContext>
+        <TripResult>
+          <Id>ID-SAMPLE-NOLIVE-1</Id>
+          <Trip>
+            <Id>ID-SAMPLE-NOLIVE-1</Id>
+            <Duration>PT1H9M</Duration>
+            <StartTime>2026-03-12T16:05:00Z</StartTime>
+            <EndTime>2026-03-12T17:14:00Z</EndTime>
+            <Transfers>1</Transfers>
+            <Leg>
+              <Id>1</Id>
+              <Duration>PT28M</Duration>
+              <TimedLeg>
+                <LegBoard>
+                  <siri:StopPointRef>sample:3101:3</siri:StopPointRef>
+                  <StopPointName>
+                    <Text xml:lang="de">Seeburg</Text>
+                  </StopPointName>
+                  <PlannedQuay>
+                    <Text xml:lang="de">3</Text>
+                  </PlannedQuay>
+                  <EstimatedQuay>
+                    <Text xml:lang="de">3</Text>
+                  </EstimatedQuay>
+                  <ServiceDeparture>
+                    <TimetabledTime>2026-03-12T16:05:00Z</TimetabledTime>
+                    <EstimatedTime>2026-03-12T16:05:00Z</EstimatedTime>
+                  </ServiceDeparture>
+                  <Order>2</Order>
+                </LegBoard>
+                <LegAlight>
+                  <siri:StopPointRef>sample:1103:6</siri:StopPointRef>
+                  <StopPointName>
+                    <Text xml:lang="de">Bergdorf</Text>
+                  </StopPointName>
+                  <PlannedQuay>
+                    <Text xml:lang="de">6</Text>
+                  </PlannedQuay>
+                  <EstimatedQuay>
+                    <Text xml:lang="de">6</Text>
+                  </EstimatedQuay>
+                  <ServiceArrival>
+                    <TimetabledTime>2026-03-12T16:31:00Z</TimetabledTime>
+                    <EstimatedTime>2026-03-12T16:33:00Z</EstimatedTime>
+                  </ServiceArrival>
+                  <Order>6</Order>
+                </LegAlight>
+                <Service>
+                  <OperatingDayRef>2026-03-12</OperatingDayRef>
+                  <JourneyRef>sample:journey:IR35:2370</JourneyRef>
+                  <siri:LineRef>sample:IR35</siri:LineRef>
+                  <siri:DirectionRef>H</siri:DirectionRef>
+                  <Mode>
+                    <PtMode>rail</PtMode>
+                    <Name>
+                      <Text xml:lang="de">Train</Text>
+                    </Name>
+                    <ShortName>
+                      <Text xml:lang="de">IR</Text>
+                    </ShortName>
+                  </Mode>
+                  <PublishedServiceName>
+                    <Text xml:lang="de">IR35</Text>
+                  </PublishedServiceName>
+                  <Attribute>
+                    <UserText>
+                      <Text xml:lang="de">Sample note: not read by the compaction</Text>
+                    </UserText>
+                    <Code>A__XX</Code>
+                  </Attribute>
+                  <siri:OperatorRef>sample:op2</siri:OperatorRef>
+                  <DestinationText>
+                    <Text xml:lang="de">Talmatt</Text>
+                  </DestinationText>
+                </Service>
+              </TimedLeg>
+            </Leg>
+            <Leg>
+              <Id>2</Id>
+              <Duration>PT4M</Duration>
+              <TransferLeg>
+                <TransferType>walk</TransferType>
+                <LegStart>
+                  <siri:StopPointRef>sample:1103:6</siri:StopPointRef>
+                  <Name>
+                    <Text xml:lang="de">Bergdorf</Text>
+                  </Name>
+                </LegStart>
+                <LegEnd>
+                  <siri:StopPointRef>sample:1103:C</siri:StopPointRef>
+                  <Name>
+                    <Text xml:lang="de">Bergdorf</Text>
+                  </Name>
+                </LegEnd>
+                <Duration>PT4M</Duration>
+              </TransferLeg>
+            </Leg>
+            <Leg>
+              <Id>3</Id>
+              <Duration>PT21M</Duration>
+              <TimedLeg>
+                <LegBoard>
+                  <siri:StopPointRef>sample:1103:C</siri:StopPointRef>
+                  <StopPointName>
+                    <Text xml:lang="de">Bergdorf</Text>
+                  </StopPointName>
+                  <PlannedQuay>
+                    <Text xml:lang="de">C</Text>
+                  </PlannedQuay>
+                  <ServiceDeparture>
+                    <TimetabledTime>2026-03-12T16:41:00Z</TimetabledTime>
+                  </ServiceDeparture>
+                  <Order>1</Order>
+                </LegBoard>
+                <LegIntermediate>
+                  <siri:StopPointRef>sample:3102:1</siri:StopPointRef>
+                  <StopPointName>
+                    <Text xml:lang="de">Dorfplatz</Text>
+                  </StopPointName>
+                  <ServiceArrival>
+                    <TimetabledTime>2026-03-12T16:50:00Z</TimetabledTime>
+                  </ServiceArrival>
+                  <ServiceDeparture>
+                    <TimetabledTime>2026-03-12T16:51:00Z</TimetabledTime>
+                  </ServiceDeparture>
+                  <Order>4</Order>
+                </LegIntermediate>
+                <LegAlight>
+                  <siri:StopPointRef>sample:3103:1</siri:StopPointRef>
+                  <StopPointName>
+                    <Text xml:lang="de">Alpweid</Text>
+                  </StopPointName>
+                  <ServiceArrival>
+                    <TimetabledTime>2026-03-12T17:02:00Z</TimetabledTime>
+                  </ServiceArrival>
+                  <Order>7</Order>
+                </LegAlight>
+                <Service>
+                  <OperatingDayRef>2026-03-12</OperatingDayRef>
+                  <JourneyRef>sample:journey:B512:41</JourneyRef>
+                  <siri:LineRef>sample:B512</siri:LineRef>
+                  <siri:DirectionRef>H</siri:DirectionRef>
+                  <Mode>
+                    <PtMode>bus</PtMode>
+                    <Name>
+                      <Text xml:lang="de">Bus</Text>
+                    </Name>
+                    <ShortName>
+                      <Text xml:lang="de">B</Text>
+                    </ShortName>
+                  </Mode>
+                  <PublishedServiceName>
+                    <Text xml:lang="de">512</Text>
+                  </PublishedServiceName>
+                  <Attribute>
+                    <UserText>
+                      <Text xml:lang="de">Sample note: not read by the compaction</Text>
+                    </UserText>
+                    <Code>A__XX</Code>
+                  </Attribute>
+                  <siri:OperatorRef>sample:op4</siri:OperatorRef>
+                  <DestinationText>
+                    <Text xml:lang="de">Alpweid</Text>
+                  </DestinationText>
+                </Service>
+              </TimedLeg>
+            </Leg>
+            <Leg>
+              <Id>4</Id>
+              <Duration>PT12M</Duration>
+              <ContinuousLeg>
+                <LegStart>
+                  <siri:StopPointRef>sample:3103:1</siri:StopPointRef>
+                  <Name>
+                    <Text xml:lang="de">Alpweid</Text>
+                  </Name>
+                </LegStart>
+                <LegEnd>
+                  <GeoPosition>
+                    <siri:Longitude>7.80268</siri:Longitude>
+                    <siri:Latitude>47.01377</siri:Latitude>
+                  </GeoPosition>
+                  <Name>
+                    <Text xml:lang="de">Berghaus Alpweid</Text>
+                  </Name>
+                </LegEnd>
+                <Service>
+                  <PersonalMode>foot</PersonalMode>
+                </Service>
+                <TimeWindowStart>2026-03-12T17:02:00Z</TimeWindowStart>
+                <TimeWindowEnd>2026-03-12T17:14:00Z</TimeWindowEnd>
+                <Duration>PT12M</Duration>
+                <Length>790</Length>
+                <LegTrack>
+                  <TrackSection>
+                    <TrackSectionStart>
+                      <GeoPosition>
+                        <siri:Longitude>8.00000</siri:Longitude>
+                        <siri:Latitude>47.00000</siri:Latitude>
+                      </GeoPosition>
+                      <Name>
+                        <Text xml:lang="de">Sample track start</Text>
+                      </Name>
+                    </TrackSectionStart>
+                    <Duration>PT12M</Duration>
+                  </TrackSection>
+                </LegTrack>
+              </ContinuousLeg>
+            </Leg>
+          </Trip>
+        </TripResult>
+        <TripResult>
+          <Id>ID-SAMPLE-NOLIVE-2</Id>
+          <Trip>
+            <Id>ID-SAMPLE-NOLIVE-2</Id>
+            <Duration>PT1H9M</Duration>
+            <StartTime>2026-03-12T17:05:00Z</StartTime>
+            <EndTime>2026-03-12T18:14:00Z</EndTime>
+            <Transfers>1</Transfers>
+            <Leg>
+              <Id>1</Id>
+              <Duration>PT26M</Duration>
+              <TimedLeg>
+                <LegBoard>
+                  <siri:StopPointRef>sample:3101:3</siri:StopPointRef>
+                  <StopPointName>
+                    <Text xml:lang="de">Seeburg</Text>
+                  </StopPointName>
+                  <PlannedQuay>
+                    <Text xml:lang="de">3</Text>
+                  </PlannedQuay>
+                  <EstimatedQuay>
+                    <Text xml:lang="de">3</Text>
+                  </EstimatedQuay>
+                  <ServiceDeparture>
+                    <TimetabledTime>2026-03-12T17:05:00Z</TimetabledTime>
+                    <EstimatedTime>2026-03-12T17:05:00Z</EstimatedTime>
+                  </ServiceDeparture>
+                  <Order>2</Order>
+                </LegBoard>
+                <LegAlight>
+                  <siri:StopPointRef>sample:1103:6</siri:StopPointRef>
+                  <StopPointName>
+                    <Text xml:lang="de">Bergdorf</Text>
+                  </StopPointName>
+                  <PlannedQuay>
+                    <Text xml:lang="de">6</Text>
+                  </PlannedQuay>
+                  <EstimatedQuay>
+                    <Text xml:lang="de">6</Text>
+                  </EstimatedQuay>
+                  <ServiceArrival>
+                    <TimetabledTime>2026-03-12T17:31:00Z</TimetabledTime>
+                    <EstimatedTime>2026-03-12T17:31:00Z</EstimatedTime>
+                  </ServiceArrival>
+                  <Order>6</Order>
+                </LegAlight>
+                <Service>
+                  <OperatingDayRef>2026-03-12</OperatingDayRef>
+                  <JourneyRef>sample:journey:IR35:2374</JourneyRef>
+                  <siri:LineRef>sample:IR35</siri:LineRef>
+                  <siri:DirectionRef>H</siri:DirectionRef>
+                  <Mode>
+                    <PtMode>rail</PtMode>
+                    <Name>
+                      <Text xml:lang="de">Train</Text>
+                    </Name>
+                    <ShortName>
+                      <Text xml:lang="de">IR</Text>
+                    </ShortName>
+                  </Mode>
+                  <PublishedServiceName>
+                    <Text xml:lang="de">IR35</Text>
+                  </PublishedServiceName>
+                  <Attribute>
+                    <UserText>
+                      <Text xml:lang="de">Sample note: not read by the compaction</Text>
+                    </UserText>
+                    <Code>A__XX</Code>
+                  </Attribute>
+                  <siri:OperatorRef>sample:op2</siri:OperatorRef>
+                  <DestinationText>
+                    <Text xml:lang="de">Talmatt</Text>
+                  </DestinationText>
+                </Service>
+              </TimedLeg>
+            </Leg>
+            <Leg>
+              <Id>2</Id>
+              <Duration>PT4M</Duration>
+              <TransferLeg>
+                <TransferType>walk</TransferType>
+                <LegStart>
+                  <siri:StopPointRef>sample:1103:6</siri:StopPointRef>
+                  <Name>
+                    <Text xml:lang="de">Bergdorf</Text>
+                  </Name>
+                </LegStart>
+                <LegEnd>
+                  <siri:StopPointRef>sample:1103:C</siri:StopPointRef>
+                  <Name>
+                    <Text xml:lang="de">Bergdorf</Text>
+                  </Name>
+                </LegEnd>
+                <Duration>PT4M</Duration>
+              </TransferLeg>
+            </Leg>
+            <Leg>
+              <Id>3</Id>
+              <Duration>PT21M</Duration>
+              <TimedLeg>
+                <LegBoard>
+                  <siri:StopPointRef>sample:1103:C</siri:StopPointRef>
+                  <StopPointName>
+                    <Text xml:lang="de">Bergdorf</Text>
+                  </StopPointName>
+                  <PlannedQuay>
+                    <Text xml:lang="de">C</Text>
+                  </PlannedQuay>
+                  <ServiceDeparture>
+                    <TimetabledTime>2026-03-12T17:41:00Z</TimetabledTime>
+                  </ServiceDeparture>
+                  <Order>1</Order>
+                </LegBoard>
+                <LegIntermediate>
+                  <siri:StopPointRef>sample:3102:1</siri:StopPointRef>
+                  <StopPointName>
+                    <Text xml:lang="de">Dorfplatz</Text>
+                  </StopPointName>
+                  <ServiceArrival>
+                    <TimetabledTime>2026-03-12T17:50:00Z</TimetabledTime>
+                  </ServiceArrival>
+                  <ServiceDeparture>
+                    <TimetabledTime>2026-03-12T17:51:00Z</TimetabledTime>
+                  </ServiceDeparture>
+                  <Order>4</Order>
+                </LegIntermediate>
+                <LegAlight>
+                  <siri:StopPointRef>sample:3103:1</siri:StopPointRef>
+                  <StopPointName>
+                    <Text xml:lang="de">Alpweid</Text>
+                  </StopPointName>
+                  <ServiceArrival>
+                    <TimetabledTime>2026-03-12T18:02:00Z</TimetabledTime>
+                  </ServiceArrival>
+                  <Order>7</Order>
+                </LegAlight>
+                <Service>
+                  <OperatingDayRef>2026-03-12</OperatingDayRef>
+                  <JourneyRef>sample:journey:B512:45</JourneyRef>
+                  <siri:LineRef>sample:B512</siri:LineRef>
+                  <siri:DirectionRef>H</siri:DirectionRef>
+                  <Mode>
+                    <PtMode>bus</PtMode>
+                    <Name>
+                      <Text xml:lang="de">Bus</Text>
+                    </Name>
+                    <ShortName>
+                      <Text xml:lang="de">B</Text>
+                    </ShortName>
+                  </Mode>
+                  <PublishedServiceName>
+                    <Text xml:lang="de">512</Text>
+                  </PublishedServiceName>
+                  <Attribute>
+                    <UserText>
+                      <Text xml:lang="de">Sample note: not read by the compaction</Text>
+                    </UserText>
+                    <Code>A__XX</Code>
+                  </Attribute>
+                  <siri:OperatorRef>sample:op4</siri:OperatorRef>
+                  <DestinationText>
+                    <Text xml:lang="de">Alpweid</Text>
+                  </DestinationText>
+                </Service>
+              </TimedLeg>
+            </Leg>
+            <Leg>
+              <Id>4</Id>
+              <Duration>PT12M</Duration>
+              <ContinuousLeg>
+                <LegStart>
+                  <siri:StopPointRef>sample:3103:1</siri:StopPointRef>
+                  <Name>
+                    <Text xml:lang="de">Alpweid</Text>
+                  </Name>
+                </LegStart>
+                <LegEnd>
+                  <GeoPosition>
+                    <siri:Longitude>7.80268</siri:Longitude>
+                    <siri:Latitude>47.01377</siri:Latitude>
+                  </GeoPosition>
+                  <Name>
+                    <Text xml:lang="de">Berghaus Alpweid</Text>
+                  </Name>
+                </LegEnd>
+                <Service>
+                  <PersonalMode>foot</PersonalMode>
+                </Service>
+                <TimeWindowStart>2026-03-12T18:02:00Z</TimeWindowStart>
+                <TimeWindowEnd>2026-03-12T18:14:00Z</TimeWindowEnd>
+                <Duration>PT12M</Duration>
+                <Length>790</Length>
+                <LegTrack>
+                  <TrackSection>
+                    <TrackSectionStart>
+                      <GeoPosition>
+                        <siri:Longitude>8.00000</siri:Longitude>
+                        <siri:Latitude>47.00000</siri:Latitude>
+                      </GeoPosition>
+                      <Name>
+                        <Text xml:lang="de">Sample track start</Text>
+                      </Name>
+                    </TrackSectionStart>
+                    <Duration>PT12M</Duration>
+                  </TrackSection>
+                </LegTrack>
+              </ContinuousLeg>
+            </Leg>
+          </Trip>
+        </TripResult>
+      </OJPTripDelivery>
+    </siri:ServiceDelivery>
+  </OJPResponse>
+</OJP>

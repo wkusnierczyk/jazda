@@ -1,6 +1,7 @@
 import { version } from "../package.json";
 import { claimPairing, createPairing, listDevices, redeemPairing, revokeDevice } from "./api";
 import { error, HttpError, json, methodNotAllowed } from "./http";
+import { searchStops, searchTrips } from "./search";
 
 export { Pairings } from "./pairings";
 export { User } from "./user";
@@ -31,6 +32,8 @@ const routes: ReadonlyMap<string, Handler> = new Map([
   ["/api/pairings/redeem", only("POST", redeemPairing)],
   ["/api/pairings/claim", only("POST", claimPairing)],
   ["/api/devices", only("GET", listDevices)],
+  ["/api/stops/search", only("POST", searchStops)],
+  ["/api/trips/search", only("POST", searchTrips)],
 ]);
 
 const devicePath = /^\/api\/devices\/([^/]+)$/;

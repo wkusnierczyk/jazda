@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { fixtures } from "./fixtures";
 
 // The fixtures are checked against the schema by tools/check-contract.mjs.
-// What the backend checks against them (its output equal to each committed
-// timeline) comes with #20.
+// That the backend's compaction writes each of them from its recorded OJP
+// answer is checked in compact.test.ts.
 describe("contract fixtures", () => {
   it("are found", () => {
     expect(fixtures.size).toBeGreaterThan(0);

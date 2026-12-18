@@ -8,6 +8,8 @@
     "types": "wrangler types",
     "build": "npm run types && tsc --noEmit -p tsconfig.json && tsc --noEmit -p test/tsconfig.json && tsc --noEmit -p tsconfig.node.json && wrangler deploy --dry-run --outdir dist",
     "test": "vitest run",
+    "fixtures": "tsx scripts/fixtures.ts",
+    "live-search": "tsx scripts/live-search.ts",
     "dev": "wrangler dev",
     "lint": "npm run types && eslint --max-warnings 0 .",
     "deploy": "wrangler deploy"
@@ -17,10 +19,14 @@
     "@eslint/js": "10.0.1",
     "@types/node": "26.6.12",
     "eslint": "10.17.0",
+    "tsx": "4.23.15",
     "typescript": "6.0.3",
     "typescript-eslint": "8.76.0",
     "vite": "8.4.4",
     "vitest": "5.1.2",
     "wrangler": "4.176.0"
+  },
+  "dependencies": {
+    "saxes": "6.0.0"
   }
 }
