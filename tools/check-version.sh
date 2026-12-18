@@ -13,7 +13,8 @@
 #     packages[""], when there is one: npm writes it there too, and a release that sets package.json
 #     alone leaves the lockfile behind;
 #   - android/: every versionName in its Gradle builds equals VERSION, every versionCode equals
-#     MAJOR * 10000 + MINOR * 100 + PATCH; an android/ with neither fails.
+#     MAJOR * 10000 + MINOR * 100 + PATCH, each a literal on its own line (comments are skipped,
+#     an expression fails); an android/ with neither fails.
 #
 # Every problem is reported in one run, then exit 1; a run that finds no field to check fails too,
 # since a check that ran on nothing is not a pass. Runs on macOS and Linux: POSIX sh and python3,
@@ -56,17 +57,28 @@ try:
         print(inner if isinstance(inner, str) else '! no packages[""].version string')
     elif kind == "gradle":
         text = open(path, encoding="utf-8").read()
-        # Groovy and Kotlin DSL alike: versionName "x" / versionName = "x", versionCode 1 / = 1.
-        for m in re.finditer(r'\bversionName\s*=?\s*(\S+)', text):
-            print("name " + m.group(1).strip("\"'"))
-        for m in re.finditer(r'\bversionCode\s*=?\s*(\S+)', text):
-            print("code " + m.group(1))
+        # Comments go first, so a field commented out is not read. Then each field must be a literal,
+        # alone on its line, in the Groovy or the Kotlin DSL (versionName "x", versionName = "x",
+        # with or without a ;): an expression is reported, not half read.
+        text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+        text = re.sub(r"//[^\n]*", "", text)
+        for line in text.splitlines():
+            m = re.match(r"\s*(versionName|versionCode)\b(.*)$", line)
+            if not m:
+                continue
+            field, rest = m.group(1), m.group(2)
+            literal = r'"([^"\\$]*)"' if field == "versionName" else r"(0|[1-9][0-9]*)"
+            v = re.fullmatch(r"\s*=?\s*" + literal + r"\s*;?\s*", rest)
+            kind_out = "name" if field == "versionName" else "code"
+            print(f"{kind_out} {v.group(1)}" if v else f"{kind_out} ! {field} is not a literal:{rest}")
 except Exception as e:  # unreadable or malformed: a problem with the file, reported like any other
     print(f"! cannot read: {e}")
 PY
 }
 
-# 1. VERSION: one line, MAJOR.MINOR.PATCH, no leading zeros, MINOR and PATCH below 100.
+# 1. VERSION: one line, MAJOR.MINOR.PATCH, no leading zeros, MINOR and PATCH below 100. MAJOR below
+# 10000 as well, so that the versionCode stays far inside Android's limit (2100000000) and inside the
+# shell's arithmetic, which overflows silently in some shells and aborts in others.
 if [ ! -f VERSION ]; then
   echo "FAIL VERSION: missing"
   exit 1
@@ -76,8 +88,8 @@ if [ "$(wc -l < VERSION | tr -d ' ')" != 1 ]; then
   exit 1
 fi
 version=$(cat VERSION)
-if ! printf '%s\n' "$version" | grep -qE '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)$'; then
-  echo "FAIL VERSION: \"$version\" is not MAJOR.MINOR.PATCH with MINOR and PATCH from 0 to 99, no leading zeros"
+if ! printf '%s\n' "$version" | grep -qE '^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)$'; then
+  echo "FAIL VERSION: \"$version\" is not MAJOR.MINOR.PATCH with MAJOR from 0 to 9999, MINOR and PATCH from 0 to 99, no leading zeros"
   exit 1
 fi
 echo "VERSION is $version"

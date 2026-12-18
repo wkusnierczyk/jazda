@@ -101,6 +101,26 @@ tree 1.2.3; android 1.2.3 10204; expect fail "Android's versionCode differs from
 tree 1.2.3; android 1.2.3 10203; printf 'android { }\n' > "$dir/android/app/build.gradle.kts"
 expect fail "android/ with no versionName or versionCode"
 
+tree 1.2.3; android 1.2.3 '10203;'; expect pass "Android's fields ended with a semicolon"
+tree 1.2.3; android 1.2.3 '10203 + 1'; expect fail "Android's versionCode an expression"
+tree 1.2.3; android 1.2.3 10203
+printf 'android {\n    defaultConfig {\n        versionName "1.2.3" + suffix\n        versionCode 10203\n    }\n}\n' \
+  > "$dir/android/app/build.gradle"
+expect fail "Android's versionName an expression, Groovy DSL"
+tree 1.2.3; android 1.2.3 10203
+printf 'android {\n    defaultConfig {\n        // versionCode 10203\n        /* versionName "1.2.3" */\n    }\n}\n' \
+  > "$dir/android/app/build.gradle.kts"
+expect fail "Android's fields commented out"
+tree 1.2.3; android 1.2.3 10203
+printf 'android {\n    defaultConfig {\n        versionCode 10203 // the formula\n        versionName "1.2.3" /* VERSION */\n    }\n}\n' \
+  > "$dir/android/app/build.gradle"
+rm "$dir/android/app/build.gradle.kts"
+expect pass "Android's fields with comments after them, Groovy DSL"
+
+tree 9999.0.0; expect pass "MAJOR at 9999"
+tree 10000.0.0; expect fail "MAJOR at 10000"
+tree 9223372036854775808.0.0; expect fail "MAJOR past the shell's integers"
+
 tree 1.2.3; rm -rf "$dir/watch" "$dir/backend"
 expect fail "no tier at all"
 
