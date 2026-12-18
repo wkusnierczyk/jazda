@@ -30,13 +30,16 @@ interface ServiceTime {
 }
 
 /** A vehicle's call at a stop, as OJP gives it in `LegBoard`, `LegIntermediate`, `LegAlight`. */
-export interface OjpCall {
+export interface OjpStopCall {
   ref: string | undefined;
   name: string;
   quay: string | undefined;
   arr: ServiceTime | undefined;
   dep: ServiceTime | undefined;
   notServiced: boolean;
+  /** Boarding, or alighting, is not allowed here on this journey. */
+  noBoarding: boolean;
+  noAlighting: boolean;
   position: { lat: number; lon: number } | undefined;
 }
 
@@ -48,7 +51,7 @@ export interface OjpRide {
   cancelled: boolean;
   journeyRef: string | undefined;
   operatingDay: string | undefined;
-  calls: OjpCall[];
+  calls: OjpStopCall[];
 }
 
 /** A `TransferLeg` or `ContinuousLeg`: on foot, for `seconds`, to `to`. */
@@ -152,7 +155,7 @@ function placePositions(delivery: XmlElement): Map<string, { lat: number; lon: n
 function readCall(
   element: XmlElement,
   positions: ReadonlyMap<string, { lat: number; lon: number }>,
-): OjpCall {
+): OjpStopCall {
   const ref = textAt(element, "StopPointRef");
   const name = international(element, "StopPointName");
   if (name === undefined) throw new OjpFormatError("a call without StopPointName");
@@ -163,6 +166,8 @@ function readCall(
     arr: serviceTime(child(element, "ServiceArrival")),
     dep: serviceTime(child(element, "ServiceDeparture")),
     notServiced: isTrue(element, "NotServicedStop"),
+    noBoarding: isTrue(element, "NoBoardingAtStop"),
+    noAlighting: isTrue(element, "NoAlightingAtStop"),
     position:
       geoPosition(child(element, "GeoPosition")) ??
       (ref === undefined ? undefined : positions.get(ref)),
@@ -238,16 +243,25 @@ function readWalk(leg: XmlElement, walk: XmlElement): OjpWalk {
     const other = types.filter((type) => !FOOT_TRANSFERS.has(type));
     if (other.length > 0) throw new OjpFormatError(`a TransferLeg by ${other.join(" and ")}`);
   }
-  const duration =
-    textAt(walk, "WalkDuration") ?? textAt(walk, "Duration") ?? textAt(leg, "Duration");
-  if (duration === undefined) throw new OjpFormatError(`a ${walk.name} without Duration`);
+  // A transfer's `Duration` is its `WalkDuration` and its `BufferTime` (a check-in, say), which
+  // the user cannot spend: the walk is both, when OJP gives them apart.
+  const walkPart = textAt(walk, "WalkDuration");
+  const buffer = textAt(walk, "BufferTime");
+  const whole = textAt(walk, "Duration") ?? textAt(leg, "Duration");
+  if (walkPart === undefined && whole === undefined) {
+    throw new OjpFormatError(`a ${walk.name} without Duration`);
+  }
   const end = child(walk, "LegEnd");
   const to =
     international(end, "Name") ??
     international(end, "StopPointName") ??
     international(end, "StopPlaceName") ??
     "?";
-  return { kind: "walk", seconds: durationSeconds(duration), to };
+  const seconds =
+    walkPart === undefined
+      ? durationSeconds(whole ?? "")
+      : durationSeconds(walkPart) + (buffer === undefined ? 0 : durationSeconds(buffer));
+  return { kind: "walk", seconds, to };
 }
 
 /** The trips of an OJP 2.0 response to a `TripRequest`. */
@@ -305,6 +319,18 @@ function roundCoordinate(value: number): number {
   return Math.round(value * 1e5) / 1e5;
 }
 
+/**
+ * Whether the user cannot use this call as the ride does: the vehicle no longer serves it, or
+ * it is the boarding stop and boarding is barred, or the alighting stop and alighting is.
+ */
+function barred(call: OjpStopCall, index: number, calls: OjpStopCall[]): boolean {
+  return (
+    call.notServiced ||
+    (index === 0 && call.noBoarding) ||
+    (index === calls.length - 1 && call.noAlighting)
+  );
+}
+
 function compactRide(ride: OjpRide): Ride {
   const first = ride.calls[0];
   const last = ride.calls[ride.calls.length - 1];
@@ -314,7 +340,8 @@ function compactRide(ride: OjpRide): Ride {
   const realtime =
     ride.cancelled ||
     ride.calls.some(
-      (call) => call.notServiced || call.arr?.live !== undefined || call.dep?.live !== undefined,
+      (call, i) =>
+        barred(call, i, ride.calls) || call.arr?.live !== undefined || call.dep?.live !== undefined,
     );
   // A time OJP gives no live value for keeps the last delay known before it on this ride, and
   // no expected time comes before the one before it: the contract's expected times never go
@@ -351,7 +378,7 @@ function compactRide(ride: OjpRide): Ride {
       stop.lat = roundCoordinate(call.position.lat);
       stop.lon = roundCoordinate(call.position.lon);
     }
-    if (call.notServiced) stop.cancelled = true;
+    if (barred(call, i, ride.calls)) stop.cancelled = true;
     return stop;
   });
   return {

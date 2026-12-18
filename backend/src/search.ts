@@ -180,18 +180,20 @@ export async function searchTrips(request: Request, env: Env): Promise<Response>
     const root = await postOjp(call, tripRequest(call, { from, to, at: new Date(atMs), arriveBy }));
     const delivery = readTripDelivery(root);
     for (const reason of delivery.skipped) console.warn("OJP trip skipped:", reason);
-    trips = delivery.trips;
-    if (trips.length === 0) {
+    // A trip of walks only is no connection: the timeline needs a ride, and when OJP finds
+    // nothing but walks, the answer is an empty list, not a failure.
+    trips = delivery.trips.filter((trip) => trip.legs.some((leg) => leg.kind === "ride"));
+    if (delivery.trips.length === 0) {
       const codes = problems(root);
       if (codes.some((code) => UNKNOWN_PLACE_PROBLEMS.has(code))) {
         return error(404, "no such stop");
       }
       const wrong = codes.find((code) => REQUEST_PROBLEMS.has(code));
       if (wrong !== undefined) return error(400, `open data refused the search: ${wrong}`);
-      if (delivery.skipped.length > 0) {
-        throw new OjpError("unavailable", "no trip the timeline can carry");
-      }
-      failedEmpty(root);
+      if (delivery.skipped.length === 0) failedEmpty(root);
+    }
+    if (trips.length === 0 && delivery.skipped.length > 0) {
+      throw new OjpError("unavailable", "no trip the timeline can carry");
     }
   } catch (thrown) {
     return upstreamFailure(thrown);

@@ -48,8 +48,6 @@ export interface OjpCall {
   requestorRef: string;
   /** The request's time; the platform wants it in every request. */
   now: Date;
-  /** The `fetch` to use; the global one by default. */
-  fetcher?: typeof fetch;
 }
 
 /** XML text with the five predefined entities escaped. */
@@ -145,10 +143,9 @@ export function stopRequest(call: OjpCall, name: string): string {
 
 /** Sends one request and reads the answer into a tree; an `OjpError` when that fails. */
 export async function postOjp(call: OjpCall, body: string): Promise<XmlElement> {
-  const fetcher = call.fetcher ?? fetch;
   let response: Response;
   try {
-    response = await fetcher(OJP_ENDPOINT, {
+    response = await fetch(OJP_ENDPOINT, {
       method: "POST",
       headers: {
         "content-type": "application/xml",

@@ -184,6 +184,29 @@ describe("compaction", () => {
     expect(ride?.stops[0]?.dep).toEqual([1773295920, 1773296220]);
   });
 
+  it("marks a boarding stop where boarding is barred, and an alighting stop where alighting is", () => {
+    const bus = rides(
+      legsOf("no-live-data", (xml) =>
+        xml
+          .replace("<Order>1</Order>", "<Order>1</Order>\n<NoBoardingAtStop>true</NoBoardingAtStop>")
+          .replace("<Order>4</Order>", "<Order>4</Order>\n<NoBoardingAtStop>true</NoBoardingAtStop>")
+          .replace("<Order>7</Order>", "<Order>7</Order>\n<NoAlightingAtStop>1</NoAlightingAtStop>"),
+      ),
+    )[1];
+    expect(bus?.stops.map((stop) => stop.cancelled)).toEqual([true, undefined, true]);
+  });
+
+  it("counts a transfer's buffer time in its walk", () => {
+    const legs = legsOf("transfer", (xml) =>
+      xml.replace(
+        "<Duration>PT2M</Duration>\n              </TransferLeg>",
+        "<Duration>PT2M</Duration>\n<WalkDuration>PT1M</WalkDuration>\n<BufferTime>PT3M</BufferTime>\n              </TransferLeg>",
+      ),
+    );
+    // 8 minutes between, less a 1-minute walk and a 3-minute buffer.
+    expect(transfers(legs)[0]?.marginMin).toBe(4);
+  });
+
   it("reads 1 as true", () => {
     const bus = rides(
       legsOf("no-live-data", (xml) =>

@@ -213,6 +213,19 @@ describe("POST /api/trips/search", () => {
     expect((await searchAs(companion.token, tripQuery)).status).toBe(502);
   });
 
+  it("answers no connections when OJP found walks only", async () => {
+    const { companion } = await pairNewUser();
+    // Each trip keeps only its first leg, the walk to Lindenau.
+    const xml = recordedXml
+      .get("transfer")
+      ?.replace(/(<\/Leg>)\s*<Leg>[\s\S]*?(<\/Trip>)/g, "$1\n$2");
+    expect(xml).not.toContain("<TimedLeg>");
+    ojpAnswers(xmlAnswer(xml));
+    const response = await searchAs(companion.token, tripQuery);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ connections: [] });
+  });
+
   it("answers 502 when no trip OJP sent can be carried", async () => {
     const { companion } = await pairNewUser();
     const xml = recordedXml
