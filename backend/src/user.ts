@@ -4,12 +4,14 @@ import type { Device, DeviceKind } from "./devices";
 import { hit, RATE_LIMITS_SCHEMA } from "./limiter";
 
 /**
- * One user: the devices paired together, each with the hash of its token.
- * There are no accounts; a user is created by the first pairing that names
- * none and deleted, storage and all, when its last device is revoked.
+ * One user: the devices paired together, each with the hash of its token,
+ * and the watches enrolled by a redeemed code but not yet claimed. There are
+ * no accounts; a user is created by the first pairing that names none and
+ * deleted, storage and all, when its last device is revoked.
  *
- * The tables are created on the first device, never on a lookup, so a token
- * naming a user that does not exist leaves nothing behind.
+ * The tables are created with the first device, never on a lookup or a
+ * claim, so a token naming a user that does not exist leaves nothing behind,
+ * and a deleted user cannot come back.
  */
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS devices (
@@ -27,6 +29,14 @@ const SCHEMA = [
     created_at INTEGER NOT NULL
   )`,
   "CREATE INDEX IF NOT EXISTS tokens_by_device ON tokens (device_id)",
+  // A watch whose code a companion of this user redeemed; it becomes a device
+  // when the watch claims its token, within the claim window.
+  `CREATE TABLE IF NOT EXISTS enrollments (
+    device_id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    label TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  )`,
   RATE_LIMITS_SCHEMA,
 ];
 
@@ -48,14 +58,21 @@ function toDevice(row: DeviceRow): Device {
   };
 }
 
-export interface NewToken {
+/** A device as it is first stored. */
+export interface NewDevice {
   deviceId: string;
   kind: DeviceKind;
   label: string;
+}
+
+/** A watch to enroll, until `expiresAt`. */
+export interface Enrollment extends NewDevice {
+  expiresAt: number;
+}
+
+/** A companion that starts a new user, with its token's hash. */
+export interface NewCompanion extends NewDevice {
   tokenHash: string;
-  now: number;
-  /** Whether the device may be created; when false, only an existing device's token is replaced. */
-  mayCreate: boolean;
 }
 
 export type Authorization =
@@ -81,36 +98,65 @@ export class User extends DurableObject<Env> {
   }
 
   /**
-   * Gives the device a new token, replacing any it had. Creates the device
-   * first when `mayCreate`; otherwise answers `null` for a device not here.
+   * Starts a new user: the companion that redeemed a code as its first
+   * device, with its token, and the watch the code was for, enrolled.
    */
-  issueToken(input: NewToken): Device | null {
+  start(companion: NewCompanion, watch: Enrollment, now: number): Device {
     if (!this.hasSchema()) {
-      if (!input.mayCreate) return null;
       for (const statement of SCHEMA) this.sql.exec(statement);
       this.schemaReady = true;
     }
     return this.ctx.storage.transactionSync(() => {
-      let row = this.findDevice(input.deviceId);
-      if (!row) {
-        if (!input.mayCreate) return null;
-        this.sql.exec(
-          "INSERT INTO devices (id, kind, label, created_at, last_seen_at) VALUES (?, ?, ?, ?, NULL)",
-          input.deviceId,
-          input.kind,
-          input.label,
-          input.now,
+      this.insertDevice(companion, now);
+      this.insertToken(companion.deviceId, companion.tokenHash, now);
+      this.insertEnrollment(watch, now);
+      const row = this.findDevice(companion.deviceId);
+      if (!row) throw new Error("device not stored");
+      return toDevice(row);
+    });
+  }
+
+  /**
+   * Enrolls a watch whose code a companion of this user redeemed. False when
+   * the user no longer exists (its last device was revoked meanwhile).
+   */
+  enroll(watch: Enrollment, now: number): boolean {
+    if (!this.hasSchema()) return false;
+    return this.ctx.storage.transactionSync(() => {
+      if (this.sql.exec("SELECT 1 FROM devices LIMIT 1").toArray().length === 0) return false;
+      this.insertEnrollment(watch, now);
+      return true;
+    });
+  }
+
+  /**
+   * Gives an enrolled watch its token. The first claim turns the enrollment
+   * into a device; a repeated one gives the device a new token and retires
+   * the one before. `null` when the watch is neither enrolled nor a device:
+   * never enrolled, its enrollment expired, or it was revoked.
+   */
+  claim(deviceId: string, tokenHash: string, now: number): Device | null {
+    if (!this.hasSchema()) return null;
+    return this.ctx.storage.transactionSync(() => {
+      if (!this.findDevice(deviceId)) {
+        const enrollment = this.sql
+          .exec<{ kind: string; label: string }>(
+            "SELECT kind, label FROM enrollments WHERE device_id = ? AND expires_at > ?",
+            deviceId,
+            now,
+          )
+          .toArray()[0];
+        if (!enrollment) return null;
+        this.insertDevice(
+          { deviceId, kind: enrollment.kind as DeviceKind, label: enrollment.label },
+          now,
         );
-        row = this.findDevice(input.deviceId);
-        if (!row) throw new Error("device not stored");
+        this.sql.exec("DELETE FROM enrollments WHERE device_id = ?", deviceId);
       }
-      this.deleteTokens(input.deviceId);
-      this.sql.exec(
-        "INSERT INTO tokens (hash, device_id, created_at) VALUES (?, ?, ?)",
-        input.tokenHash,
-        input.deviceId,
-        input.now,
-      );
+      this.deleteTokens(deviceId);
+      this.insertToken(deviceId, tokenHash, now);
+      const row = this.findDevice(deviceId);
+      if (!row) throw new Error("device not stored");
       return toDevice(row);
     });
   }
@@ -152,8 +198,9 @@ export class User extends DurableObject<Env> {
   }
 
   /**
-   * Deletes the device and its token. The last device takes the user with it:
-   * every row of this object is deleted. False when there is no such device.
+   * Deletes the device and its token. The last device takes the user with it,
+   * watches enrolled but not claimed included: every row of this object is
+   * deleted. False when there is no such device.
    */
   async revokeDevice(deviceId: string): Promise<boolean> {
     if (!this.hasSchema()) return false;
@@ -161,14 +208,47 @@ export class User extends DurableObject<Env> {
       if (!this.findDevice(deviceId)) return null;
       this.deleteTokens(deviceId);
       this.sql.exec("DELETE FROM devices WHERE id = ?", deviceId);
-      return this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM devices").one().n;
+      const left = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM devices").one().n;
+      // The last device: no watch enrolled by it may still be claimed.
+      if (left === 0) this.sql.exec("DELETE FROM enrollments");
+      return left;
     });
     if (remaining === null) return false;
     if (remaining === 0) {
-      await this.ctx.storage.deleteAll();
       this.schemaReady = false;
+      await this.ctx.storage.deleteAll();
     }
     return true;
+  }
+
+  private insertDevice(device: NewDevice, now: number): void {
+    this.sql.exec(
+      "INSERT INTO devices (id, kind, label, created_at, last_seen_at) VALUES (?, ?, ?, ?, NULL)",
+      device.deviceId,
+      device.kind,
+      device.label,
+      now,
+    );
+  }
+
+  private insertEnrollment(watch: Enrollment, now: number): void {
+    this.sql.exec("DELETE FROM enrollments WHERE expires_at <= ?", now);
+    this.sql.exec(
+      "INSERT INTO enrollments (device_id, kind, label, expires_at) VALUES (?, ?, ?, ?)",
+      watch.deviceId,
+      watch.kind,
+      watch.label,
+      watch.expiresAt,
+    );
+  }
+
+  private insertToken(deviceId: string, tokenHash: string, now: number): void {
+    this.sql.exec(
+      "INSERT INTO tokens (hash, device_id, created_at) VALUES (?, ?, ?)",
+      tokenHash,
+      deviceId,
+      now,
+    );
   }
 
   private findDevice(deviceId: string): DeviceRow | undefined {

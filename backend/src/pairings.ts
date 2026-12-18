@@ -29,8 +29,7 @@ const SCHEMA = [
     expires_at INTEGER NOT NULL,
     user_id TEXT,
     companion_label TEXT,
-    redeemed_at INTEGER,
-    claimed_at INTEGER
+    redeemed_at INTEGER
   )`,
   "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
   RATE_LIMITS_SCHEMA,
@@ -47,7 +46,6 @@ interface PairingRow extends Record<string, SqlStorageValue> {
   user_id: string | null;
   companion_label: string | null;
   redeemed_at: number | null;
-  claimed_at: number | null;
 }
 
 interface RateLimited {
@@ -59,7 +57,14 @@ export type CreateResult =
   { status: "created"; code: string; expiresAt: number } | RateLimited | { status: "busy" };
 
 export type RedeemResult =
-  | { status: "redeemed"; deviceId: string; kind: WatchKind; label: string }
+  | {
+      status: "redeemed";
+      deviceId: string;
+      kind: WatchKind;
+      label: string;
+      /** The end of the claim window. */
+      expiresAt: number;
+    }
   | RateLimited
   | { status: "not-found" };
 
@@ -73,8 +78,6 @@ export type ClaimResult =
       label: string;
       /** The label of the companion that redeemed the code, for the watch to show. */
       companionLabel: string;
-      /** True for the first claim, which creates the device; later ones only replace its token. */
-      first: boolean;
     }
   | RateLimited
   | { status: "not-found" };
@@ -153,12 +156,18 @@ export class Pairings extends DurableObject<Env> {
   ): Promise<RedeemResult> {
     const address = await this.addressKey(ip);
     const result = this.ctx.storage.transactionSync((): RedeemResult => {
-      const verdict = hit(this.sql, `redeem:${address}`, PAIRING_REDEEM_LIMIT, now);
-      if (!verdict.allowed)
-        return { status: "rate-limited", retryAfterSeconds: verdict.retryAfterSeconds };
-      const global = peek(this.sql, REDEEM_FAILURES, PAIRING_REDEEM_FAILURE_LIMIT, now);
-      if (!global.allowed)
-        return { status: "rate-limited", retryAfterSeconds: global.retryAfterSeconds };
+      // Both limits are checked before either counts, so a refused attempt costs nothing.
+      const key = `redeem:${address}`;
+      for (const [limitKey, limit] of [
+        [key, PAIRING_REDEEM_LIMIT],
+        [REDEEM_FAILURES, PAIRING_REDEEM_FAILURE_LIMIT],
+      ] as const) {
+        const verdict = peek(this.sql, limitKey, limit, now);
+        if (!verdict.allowed) {
+          return { status: "rate-limited", retryAfterSeconds: verdict.retryAfterSeconds };
+        }
+      }
+      hit(this.sql, key, PAIRING_REDEEM_LIMIT, now);
       const row = this.sql
         .exec<PairingRow>(
           "SELECT * FROM pairings WHERE code = ? AND redeemed_at IS NULL AND expires_at > ?",
@@ -170,13 +179,14 @@ export class Pairings extends DurableObject<Env> {
         hit(this.sql, REDEEM_FAILURES, PAIRING_REDEEM_FAILURE_LIMIT, now);
         return { status: "not-found" };
       }
+      const expiresAt = now + CLAIM_WINDOW_MS;
       this.sql.exec(
         `UPDATE pairings SET user_id = ?, companion_label = ?, redeemed_at = ?, expires_at = ?
          WHERE code = ?`,
         userId,
         companionLabel,
         now,
-        now + CLAIM_WINDOW_MS,
+        expiresAt,
         code,
       );
       return {
@@ -184,6 +194,7 @@ export class Pairings extends DurableObject<Env> {
         deviceId: row.device_id,
         kind: row.kind as WatchKind,
         label: row.label,
+        expiresAt,
       };
     });
     await this.scheduleCleanup();
@@ -197,7 +208,7 @@ export class Pairings extends DurableObject<Env> {
    */
   async claim(claimHash: string, ip: string, now: number): Promise<ClaimResult> {
     const address = await this.addressKey(ip);
-    return this.ctx.storage.transactionSync((): ClaimResult => {
+    const result = this.ctx.storage.transactionSync((): ClaimResult => {
       const verdict = hit(this.sql, `claim:${address}`, PAIRING_CLAIM_LIMIT, now);
       if (!verdict.allowed)
         return { status: "rate-limited", retryAfterSeconds: verdict.retryAfterSeconds };
@@ -212,10 +223,6 @@ export class Pairings extends DurableObject<Env> {
       if (row.redeemed_at === null || row.user_id === null) {
         return { status: "pending", expiresAt: row.expires_at };
       }
-      const first = row.claimed_at === null;
-      if (first) {
-        this.sql.exec("UPDATE pairings SET claimed_at = ? WHERE claim_hash = ?", now, claimHash);
-      }
       return {
         status: "redeemed",
         userId: row.user_id,
@@ -223,9 +230,11 @@ export class Pairings extends DurableObject<Env> {
         kind: row.kind as WatchKind,
         label: row.label,
         companionLabel: row.companion_label ?? "",
-        first,
       };
     });
+    // A poll leaves a counter behind even when it finds nothing.
+    await this.scheduleCleanup();
+    return result;
   }
 
   override async alarm(): Promise<void> {
@@ -238,7 +247,11 @@ export class Pairings extends DurableObject<Env> {
     purge(this.sql, now);
   }
 
-  /** Sets the alarm for the next pairing or counter to end, or clears it. */
+  /**
+   * Makes the alarm fire when the next pairing or counter ends, or clears it
+   * when nothing is left. An alarm already set earlier is left alone: it
+   * reschedules itself when it fires.
+   */
   private async scheduleCleanup(): Promise<void> {
     const next = this.sql
       .exec<{ at: number | null }>(
@@ -247,9 +260,10 @@ export class Pairings extends DurableObject<Env> {
            UNION ALL SELECT min(window_end) AS at FROM rate_limits)`,
       )
       .one().at;
+    const current = await this.ctx.storage.getAlarm();
     if (next === null) {
-      await this.ctx.storage.deleteAlarm();
-    } else {
+      if (current !== null) await this.ctx.storage.deleteAlarm();
+    } else if (current === null || current > next) {
       await this.ctx.storage.setAlarm(next);
     }
   }

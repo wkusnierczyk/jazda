@@ -4,7 +4,7 @@ The backend's HTTP interface, which the watch app and the companions call. Every
 
 ## Conventions
 
-- **JSON** in and out, UTF-8. A request body is a JSON object of at most 1 KB; an absent body reads as `{}`.
+- **JSON** in and out, UTF-8. A request body is a JSON object of at most 1 KB, refused with `413` as soon as more arrives, whether or not its length was declared; an absent body reads as `{}`.
 - **Never cached**: every response carries `cache-control: no-store`.
 - **Errors** are `{ "error": "<message>" }` with the status code saying what happened. The message is for people; clients act on the status code alone, since the watch may not be handed the body of an error.
 - **Times** are ISO 8601 in UTC, with milliseconds: `2026-03-02T07:35:00.000Z`.
@@ -142,7 +142,7 @@ The watch polls, every `pollSeconds`, with its claim secret in the body. No toke
 
   The watch keeps `token` and shows `pairedWith`, so its owner sees which companion it joined.
 
-- `404` when the pairing is unknown or over: the code expired unredeemed, the claim window passed, or the watch was revoked in between. The watch asks for a new code.
+- `404` when the pairing is unknown or over: the code expired unredeemed, the claim window passed, the watch was revoked in between, or the user's last device was, which ends the user and every watch it had enrolled. The watch asks for a new code.
 - `400` for a malformed claim secret; `429` past 150 polls in 10 minutes from one address.
 
 ## Devices
@@ -182,7 +182,7 @@ Client addresses are the ones Cloudflare reports. Many phones can share one addr
 
 Pairing and devices live in Durable Objects with SQLite storage, as `architecture.md`'s *Storage and persistence* has it:
 
-- **`User`**, one per user, named by the user id in its tokens: the devices, their token hashes and the per-token counters. Its tables are created by the first device and never by a lookup, so a token naming a user that does not exist leaves nothing behind.
+- **`User`**, one per user, named by the user id in its tokens: the devices, their token hashes, the per-token counters, and the watches enrolled by a redeemed code but not yet claimed. A claim turns an enrollment into a device there, in one step, so a claim cut short can simply be repeated. Its tables are created by the first device and never by a lookup or a claim, so a token naming a user that does not exist leaves nothing behind, and a user whose last device was revoked cannot come back.
 - **`Pairings`**, one for the whole backend: the pairings in flight and the per-address counters. Client addresses are kept only as salted hashes, and only until their window ends; an alarm deletes ended pairings and counters.
 
 Why Durable Objects and not KV: a code must be used once and a limit must count exactly, which takes a read and a write that no other request can come between. A Durable Object is one single-threaded instance with transactional storage, so it gives exactly that. KV is eventually consistent: a write can take 60 seconds or more to be seen elsewhere, so a code could be redeemed twice, a revoked token could keep working for a minute, and counters would undercount; Cloudflare advises against it for frequently written keys and atomic operations. The Workers rate limiting binding is approximate and counts per location. The cost is that `Pairings` is a single object: it handles on the order of a thousand requests a second, far more than pairing needs, and could be split by the code's first character if that ever changed. Durable Objects with SQLite are on the Workers Free plan too (100,000 requests and 100,000 rows written a day); each authenticated request writes a row for its token's counter, and once a minute another for its device's `lastSeenAt`.

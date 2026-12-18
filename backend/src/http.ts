@@ -31,14 +31,49 @@ function badRequest(message: string): HttpError {
   return new HttpError(error(400, message));
 }
 
+function tooLarge(): HttpError {
+  return new HttpError(error(413, "body too large"));
+}
+
+/**
+ * The body as UTF-8 text, read a chunk at a time and given up as soon as it
+ * passes `MAX_BODY_BYTES`, so a large body, declared or streamed, is never
+ * held whole.
+ */
+async function readText(request: Request): Promise<string> {
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (declared > MAX_BODY_BYTES) throw tooLarge();
+  if (request.body === null) return "";
+  // A request body is a byte stream; the runtime's type leaves its chunks untyped.
+  const reader = (request.body as ReadableStream<Uint8Array>).getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel();
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw badRequest("body is not UTF-8");
+  }
+}
+
 /** The request's JSON object body; an absent or empty body reads as `{}`. */
 export async function readObject(request: Request): Promise<Record<string, unknown>> {
-  const declared = Number(request.headers.get("content-length") ?? "0");
-  if (declared > MAX_BODY_BYTES) throw new HttpError(error(413, "body too large"));
-  const text = await request.text();
-  if (new TextEncoder().encode(text).length > MAX_BODY_BYTES) {
-    throw new HttpError(error(413, "body too large"));
-  }
+  const text = await readText(request);
   if (text.trim() === "") return {};
   let body: unknown;
   try {

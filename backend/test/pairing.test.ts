@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { reset, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -9,7 +9,9 @@ import {
   PAIRING_REDEEM_LIMIT,
 } from "../src/config";
 import type { Pairings } from "../src/pairings";
+import { sha256 } from "../src/secrets";
 import {
+  base,
   call,
   claim,
   postRaw,
@@ -82,6 +84,25 @@ describe("POST /api/pairings", () => {
       address,
     );
     expect(large.status).toBe(413);
+  });
+
+  it("stops reading a streamed body without a length as soon as it is too large", async () => {
+    let pulled = 0;
+    const chunk = new TextEncoder().encode(" ".repeat(512));
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled++;
+        // Endless unless the reader gives up.
+        controller.enqueue(chunk);
+      },
+    });
+    const response = await exports.default.fetch(`${base}/api/pairings`, {
+      method: "POST",
+      headers: { "cf-connecting-ip": freshAddress() },
+      body,
+    });
+    expect(response.status).toBe(413);
+    expect(pulled).toBeLessThan(10);
   });
 
   it("is rate-limited per address", async () => {
@@ -231,6 +252,44 @@ describe("the claim flow", () => {
     expect((await claim(pairing.claimSecret)).status).toBe(404);
   });
 
+  it("does not bring back a user whose last device was revoked before the watch claimed", async () => {
+    const pairing = await createPairing();
+    const companion: Redeemed = await (await redeem(pairing.code)).json();
+    const token = companion.token ?? "";
+    const revoked = await call(`/api/devices/${companion.device?.id ?? ""}`, {
+      method: "DELETE",
+      token,
+    });
+    expect(revoked.status).toBe(204);
+    expect((await claim(pairing.claimSecret)).status).toBe(404);
+    const stub = env.USERS.get(env.USERS.idFromName(token.split(".")[1] ?? ""));
+    const tables = await runInDurableObject(
+      stub,
+      (_instance, state) =>
+        state.storage.sql
+          .exec<{ n: number }>("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'")
+          .one().n,
+    );
+    expect(tables).toBe(0);
+  });
+
+  it("lets a claim cut short after the pairing lookup be repeated", async () => {
+    const pairing = await createPairing();
+    await redeem(pairing.code);
+    // The first claim stops after `Pairings` answered and before the user's
+    // object issued the token: nothing it did there may block a retry.
+    const lookedUp = await pairingsObject().claim(
+      await sha256(pairing.claimSecret),
+      freshAddress(),
+      start.getTime(),
+    );
+    expect(lookedUp.status).toBe("redeemed");
+    const retried = await claim(pairing.claimSecret);
+    expect(retried.status).toBe(200);
+    const watch: Claimed = await retried.json();
+    expect(watch.status).toBe("paired");
+  });
+
   it("adds the watch to the user of a companion that has a token", async () => {
     const { companion } = await pairNewUser();
     const pairing = await createPairing();
@@ -301,7 +360,37 @@ describe("redemption limits", () => {
   });
 });
 
+describe("refused redemptions", () => {
+  it("do not use up the address's allowance while the global limit holds", async () => {
+    const now = start.getTime();
+    await runInDurableObject(pairingsObject(), async (instance) => {
+      for (let i = 0; i < PAIRING_REDEEM_FAILURE_LIMIT.requests; i++) {
+        await instance.redeem("222222", "sample-user", "", freshAddress(), now);
+      }
+    });
+    const address = freshAddress();
+    vi.setSystemTime(now + PAIRING_REDEEM_FAILURE_LIMIT.windowMs - 1000);
+    for (let i = 0; i < PAIRING_REDEEM_LIMIT.requests; i++) {
+      const refused = await call("/api/pairings/redeem", { body: { code: "222222" }, address });
+      expect(refused.status).toBe(429);
+    }
+    vi.setSystemTime(now + PAIRING_REDEEM_FAILURE_LIMIT.windowMs);
+    const pairing = await createPairing();
+    const response = await call("/api/pairings/redeem", { body: { code: pairing.code }, address });
+    expect(response.status).toBe(201);
+  });
+});
+
 describe("cleanup", () => {
+  it("sets the alarm for a claim poll that found nothing", async () => {
+    const stub = pairingsObject();
+    expect((await claim("A".repeat(43))).status).toBe(404);
+    const alarm = await runInDurableObject(stub, (_instance, state) => state.storage.getAlarm());
+    // The runtime's alarm clock is real time, past this test's fake one, so
+    // only that an alarm is set can be checked here.
+    expect(alarm).not.toBeNull();
+  });
+
   it("deletes ended pairings and counters at the alarm", async () => {
     const stub = pairingsObject();
     const pairing = await createPairing();

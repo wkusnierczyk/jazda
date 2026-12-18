@@ -1,5 +1,5 @@
 import { CLAIM_POLL_SECONDS } from "./config";
-import { type CompanionKind, type Device, isCompanionKind, isWatchKind } from "./devices";
+import { type Device, isCompanionKind, isWatchKind } from "./devices";
 import {
   bearerToken,
   clientAddress,
@@ -135,34 +135,33 @@ export async function redeemPairing(request: Request, env: Env, now: number): Pr
       break;
   }
   const watch = { id: result.deviceId, kind: result.kind, label: result.label };
-  if (caller) return json({ watch });
-  return newCompanion(env, userId, kind, label, now, watch);
-}
-
-async function newCompanion(
-  env: Env,
-  userId: string,
-  kind: CompanionKind,
-  label: string,
-  now: number,
-  watch: { id: string; kind: string; label: string },
-): Promise<Response> {
+  const enrollment = {
+    deviceId: result.deviceId,
+    kind: result.kind,
+    label: result.label,
+    expiresAt: result.expiresAt,
+  };
+  if (caller) {
+    const enrolled = await users(env, userId).enroll(enrollment, now);
+    // The caller's user lost its last device between the two steps.
+    if (!enrolled) return unauthorized();
+    return json({ watch });
+  }
   const token = newToken(userId);
-  const device = await users(env, userId).issueToken({
-    deviceId: randomId(ID_BYTES),
-    kind,
-    label,
-    tokenHash: await sha256(token),
+  const device = await users(env, userId).start(
+    { deviceId: randomId(ID_BYTES), kind, label, tokenHash: await sha256(token) },
+    enrollment,
     now,
-    mayCreate: true,
-  });
-  if (!device) throw new Error("companion device not created");
+  );
   return json({ watch, device, token }, { status: 201 });
 }
 
 /**
  * `POST /api/pairings/claim`: the watch polls with its claim secret until the
- * code is redeemed, then gets its own token.
+ * code is redeemed, then gets its own token. `Pairings` only says whose watch
+ * it is; the user's own object turns the enrollment into a device, so a claim
+ * cut short can be repeated, and a watch revoked or a user deleted meanwhile
+ * stays gone.
  */
 export async function claimPairing(request: Request, env: Env, now: number): Promise<Response> {
   const body = await readObject(request);
@@ -184,14 +183,7 @@ export async function claimPairing(request: Request, env: Env, now: number): Pro
       break;
   }
   const token = newToken(result.userId);
-  const device = await users(env, result.userId).issueToken({
-    deviceId: result.deviceId,
-    kind: result.kind,
-    label: result.label,
-    tokenHash: await sha256(token),
-    now,
-    mayCreate: result.first,
-  });
+  const device = await users(env, result.userId).claim(result.deviceId, await sha256(token), now);
   if (!device) return error(404, "no such pairing, or it expired");
   return json({ status: "paired", device, token, pairedWith: result.companionLabel });
 }
