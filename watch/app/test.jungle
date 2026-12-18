@@ -1,0 +1,11 @@
+# The unit tests' build (make test): phone.jungle's place, last. The test runner starts the app
+# (JazdaApp.onStart) around every test, and a transmit or a repeating timer started there hangs the
+# simulator (playbook, reference/testing.md, The test runner starts the app around every test): the
+# (:phone) functions are left out, and their (:nophone) twins do nothing. LinkTest checks that this
+# build has the twins. APPEND, never replace.
+base.excludeAnnotations = $(base.excludeAnnotations);phone
+
+# The trip timeline's sample fixtures (contract/fixtures/), which make test copies into
+# resources-fixtures/, gitignored, one jsonData resource each (the Makefile's FIXTURES): in the unit
+# tests' build only. APPEND, as above.
+base.resourcePath = $(base.resourcePath);resources-fixtures

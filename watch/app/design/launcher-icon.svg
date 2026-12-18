@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60" viewBox="0 0 60 60">
+  <!-- The launcher icon's placeholder: a J on a dark disc. -->
+  <circle cx="30" cy="30" r="29" fill="#1d3b5c"/>
+  <path d="M36 15 V36 A8 8 0 0 1 20 36" fill="none" stroke="#ffffff" stroke-width="6" stroke-linecap="round"/>
+</svg>

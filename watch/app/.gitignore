@@ -1,0 +1,25 @@
+# Build output: make build and make test write the .prg files, their .prg.debug.xml, monkeyc's
+# gen/ and *-mir/ folders and <prg>-settings.json; make test its log; make export writes export/.
+# make clean removes all of it.
+gen/
+internal-mir/
+external-mir/
+export/
+*.prg
+*.prg.*
+*-settings.json
+test_build.log
+
+# The build's stamp, written by make before every build (the Makefile's STAMP).
+resources-stamp/
+
+# The contract's fixtures, copied in by make test (the Makefile's FIXTURES).
+resources-fixtures/
+resources-fixtures.tmp/
+
+# Python's bytecode caches, from running the tools.
+__pycache__/
+
+# Never committed: the developer key lives outside the checkout (the Makefile's DEV_KEY); this line
+# guards against a copy put here by mistake.
+developer_key*
