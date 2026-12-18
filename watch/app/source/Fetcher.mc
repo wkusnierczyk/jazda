@@ -17,6 +17,8 @@ class Fetcher {
     private var _timer as Timer.Timer;
     // The backend's address, from the build (the Makefile's BACKEND_URL, resources/strings' Backend).
     private var _backend as String;
+    // Set by stop: a wake or an answer that still comes after it does nothing.
+    private var _stopped as Boolean = false;
 
     function initialize() {
         session = Store.load(Time.now().value());
@@ -28,14 +30,20 @@ class Fetcher {
         onWake();
     }
 
-    // Closing the app stops its requests: one in flight is cancelled, its answer dropped.
+    // Closing the app stops its requests: one in flight is cancelled, and its answer, if the system
+    // still delivers one, dropped.
     function stop() as Void {
+        _stopped = true;
         _timer.stop();
+        session.cancel();
         Communications.cancelAllRequests();
         Store.save(session);
     }
 
     function onWake() as Void {
+        if (_stopped) {
+            return;
+        }
         var now = Time.now().value();
         var connected = System.getDeviceSettings().connectionAvailable;
         var kind = session.request(now, connected);
@@ -51,6 +59,9 @@ class Fetcher {
     // The callback of every request: there is never more than one in flight. data is the body parsed
     // from JSON, or null; the backend's errors carry a body too, but the status alone is acted on.
     function onAnswer(code as Number, data as Dictionary or String or Null) as Void {
+        if (_stopped) {
+            return;
+        }
         var now = Time.now().value();
         session.answer(code, data, now);
         // The device log (GARMIN/Apps/LOGS/Jazda.TXT, when make sideload has created it): the time, the

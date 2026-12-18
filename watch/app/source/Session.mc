@@ -47,6 +47,16 @@ class Session {
     const POLL_LEAST = 5;
     const POLL_MOST = 60;
 
+    // The longest each pairing value may be, in characters, a little over what docs/api.md gives (a
+    // code 6, a claim secret 43, a token 70, a device id 22, a label 40): an answer with a longer one is
+    // a failure, so nothing large reaches app storage, where a large value can end the app
+    // uncatchably (docs/architecture.md, On the watch: small values).
+    const CODE_MOST = 16;
+    const SECRET_MOST = 64;
+    const TOKEN_MOST = 128;
+    const ID_MOST = 32;
+    const LABEL_MOST = 40;
+
     // The backend's token for this watch, and its device id there; null when unpaired.
     var token as String?;
     var deviceId as String?;
@@ -85,11 +95,13 @@ class Session {
     // From what was stored: a token, or a pairing under way, or neither.
     function initialize(token as String?, deviceId as String?, code as String?, claimSecret as String?,
             now as Number) {
-        self.token = token;
-        self.deviceId = deviceId;
-        if (token == null && code != null && claimSecret != null) {
-            self.code = code;
-            self.claimSecret = claimSecret;
+        self.token = Session.text(token, TOKEN_MOST);
+        self.deviceId = Session.text(deviceId, ID_MOST);
+        var c = Session.text(code, CODE_MOST);
+        var s = Session.text(claimSecret, SECRET_MOST);
+        if (self.token == null && c != null && s != null) {
+            self.code = c;
+            self.claimSecret = s;
         }
         due = now;
         launched = now;
@@ -97,6 +109,20 @@ class Session {
 
     function paired() as Boolean {
         return token != null;
+    }
+
+    // The request in flight is cancelled (the app is closing): its answer, if one still comes, is dropped.
+    function cancel() as Void {
+        inFlight = NONE;
+    }
+
+    // v when it is a string of 1 to most characters, else null.
+    static function text(v as Object?, most as Number) as String? {
+        if (!(v instanceof String)) {
+            return null;
+        }
+        var n = (v as String).length();
+        return n > 0 && n <= most ? v as String : null;
     }
 
     // The request to send now, if any, marked in flight: none while one is in flight, while no
@@ -135,9 +161,9 @@ class Session {
     private function onCode(status as Number, data as Object?, now as Number) as Void {
         if (status == 201 && data instanceof Dictionary) {
             var d = data as Dictionary<String, Object?>;
-            var c = d.get("code");
-            var s = d.get("claimSecret");
-            if (c instanceof String && s instanceof String) {
+            var c = Session.text(d.get("code"), CODE_MOST);
+            var s = Session.text(d.get("claimSecret"), SECRET_MOST);
+            if (c != null && s != null) {
                 code = c;
                 claimSecret = s;
                 changed = true;
@@ -161,14 +187,13 @@ class Session {
                 succeed(now + poll);
                 return;
             }
-            var t = d.get("token");
-            if ("paired".equals(state) && t instanceof String) {
+            var t = Session.text(d.get("token"), TOKEN_MOST);
+            if ("paired".equals(state) && t != null) {
                 token = t;
                 var device = d.get("device");
                 var id = device instanceof Dictionary ? (device as Dictionary<String, Object?>).get("id") : null;
-                deviceId = id instanceof String ? id : null;
-                var with = d.get("pairedWith");
-                pairedWith = with instanceof String ? with : null;
+                deviceId = Session.text(id, ID_MOST);
+                pairedWith = Session.text(d.get("pairedWith"), LABEL_MOST);
                 code = null;
                 claimSecret = null;
                 unpaired = false;
@@ -203,7 +228,7 @@ class Session {
         if (status == 200 && data instanceof Dictionary && (data as Dictionary<String, Object?>).hasKey("timeline")) {
             var d = data as Dictionary<String, Object?>;
             var at = d.get("refreshAt");
-            var refreshAt = at instanceof Number ? at : null;
+            var refreshAt = Trip.isTime(at) ? at as Number : null;
             var t = d.get("timeline");
             var kind = t == null ? Trip.BAD : Trip.check(t);
             if (t == null || kind == Trip.OUTDATED) {

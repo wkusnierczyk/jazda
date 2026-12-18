@@ -75,4 +75,17 @@ module StoreTest {
         clear();
         return !s.paired();
     }
+
+    // No value over Store.LONGEST characters is written, whatever reaches it.
+    (:test)
+    function aLongValueIsNotWritten(logger as Logger) as Boolean {
+        clear();
+        var s = "";
+        for (var i = 0; i <= Store.LONGEST; i++) {
+            s += "x";
+        }
+        var refused = !Store.put(Store.TOKEN, s) && Storage.getValue(Store.TOKEN) == null;
+        clear();
+        return refused;
+    }
 }

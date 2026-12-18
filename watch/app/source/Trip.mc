@@ -21,6 +21,10 @@ module Trip {
     // The watch's fetches and the data's age).
     const SPAN_LEAD = 3600;
 
+    // The earliest time the contract allows, 2020-01-01, so that a zero, a relative time or a negative
+    // one is caught; the latest is the most a Number holds.
+    const TIME_LEAST = 1577836800;
+
     // Whether t is a timeline this app can read: every field the app reads there and of its type, at
     // least one ride, each ride from a boarding stop with a departure to an alighting stop with an
     // arrival. Fields it does not read (lat, lon, heldPct) are not checked. A v other than VERSION is
@@ -40,7 +44,7 @@ module Trip {
         var tripId = d.get("tripId");
         var legs = d.get("legs");
         if (!(tripId instanceof String) || (tripId as String).length() == 0 || !isCount(d.get("rev"))
-                || !(d.get("fetchedAt") instanceof Number) || !(legs instanceof Array)) {
+                || !isTime(d.get("fetchedAt")) || !(legs instanceof Array)) {
             return BAD;
         }
         var all = legs as Array<Object?>;
@@ -108,7 +112,12 @@ module Trip {
             return false;
         }
         var a = p as Array<Object?>;
-        return a.size() == 2 && a[0] instanceof Number && a[1] instanceof Number;
+        return a.size() == 2 && isTime(a[0]) && isTime(a[1]);
+    }
+
+    // Unix seconds within the contract's bounds.
+    function isTime(t as Object?) as Boolean {
+        return t instanceof Number && (t as Number) >= TIME_LEAST;
     }
 
     // A platform is optional; when there, a string.

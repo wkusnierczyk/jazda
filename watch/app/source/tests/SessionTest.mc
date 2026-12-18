@@ -255,4 +255,61 @@ module SessionTest {
         s.answer(401, null, NOW);
         return TOKEN.equals(s.token) && s.due == NOW;
     }
+
+    // A string of n characters, for the bounds below.
+    function long(n as Number) as String {
+        var s = "";
+        for (var i = 0; i < n; i++) {
+            s += "x";
+        }
+        return s;
+    }
+
+    // A pairing value longer than its bound is a failure, so nothing large is stored; an optional
+    // one (the device id, the companion's label) is dropped instead.
+    (:test)
+    function anOversizedPairingValueIsRefused(logger as Logger) as Boolean {
+        var s = unpaired();
+        var d = codeAnswer();
+        d.put("claimSecret", long(65));
+        round(s, NOW, 201, d);
+        Test.assertMessage(s.code == null && s.step == 1, "a long claim secret");
+        s = unpaired();
+        d = codeAnswer();
+        d.put("code", "");
+        round(s, NOW, 201, d);
+        Test.assertMessage(s.code == null && s.step == 1, "an empty code");
+        s = unpaired();
+        round(s, NOW, 201, codeAnswer());
+        round(s, NOW + 5, 200, {"status" => "paired", "token" => long(129)});
+        Test.assertMessage(s.token == null && s.step == 1 && "K7M3QX".equals(s.code), "a long token");
+        s = unpaired();
+        round(s, NOW, 201, codeAnswer());
+        round(s, NOW + 5, 200, {"status" => "paired", "token" => TOKEN, "pairedWith" => long(41),
+            "device" => {"id" => long(33)}});
+        Test.assertMessage(TOKEN.equals(s.token) && s.deviceId == null && s.pairedWith == null, "optional dropped");
+        // What was stored is bounded too.
+        return !(new Session(long(129), null, null, null, NOW)).paired();
+    }
+
+    // A refreshAt outside the contract's times is no refreshAt; one at the largest Number does not
+    // overflow into the 30 s floor.
+    (:test)
+    function anOutOfRangeRefreshAtIsIgnored(logger as Logger) as Boolean {
+        var s = paired();
+        round(s, NOW, 200, tripAnswer(5));
+        Test.assertEqual(s.due, NOW + 300);
+        round(s, NOW + 300, 200, tripAnswer(2147483647));
+        return s.due == NOW + 600;
+    }
+
+    // A request cancelled as the app closes: its answer, if one still comes, changes nothing.
+    (:test)
+    function aCancelledRequestsAnswerIsDropped(logger as Logger) as Boolean {
+        var s = paired();
+        Test.assertEqual(s.request(NOW, true), Session.TRIP);
+        s.cancel();
+        s.answer(401, null, NOW + 1);
+        return TOKEN.equals(s.token) && s.step == 0 && s.request(NOW + 1, true) == Session.TRIP;
+    }
 }

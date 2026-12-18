@@ -133,7 +133,11 @@ module TripTest {
         t = sample(); stop(t, 1, 0).remove("n"); cases += bad(t, "a stop with no name");
         t = sample(); ride(t, 2).remove("marginMin"); cases += bad(t, "a transfer with no margin");
         t = sample(); ride(t, 2).put("toPl", 3); cases += bad(t, "a transfer's platform a number");
-        return cases == 21;
+        t = sample(); t.put("fetchedAt", -2147483648); cases += bad(t, "fetchedAt negative");
+        t = sample(); t.put("fetchedAt", 1577836799); cases += bad(t, "fetchedAt before 2020");
+        t = sample(); stop(t, 1, 0).put("dep", [0, 1773296040]); cases += bad(t, "a planned time of 0");
+        t = sample(); stop(t, 1, 1).put("arr", [1773296820, -1]); cases += bad(t, "an expected time below 0");
+        return cases == 25;
     }
 
     function bad(t as Dictionary<String, Object?>, what as String) as Number {

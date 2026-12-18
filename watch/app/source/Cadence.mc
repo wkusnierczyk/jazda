@@ -23,7 +23,8 @@ module Cadence {
         if (refreshAt == null) {
             return now + LATEST;
         }
-        return clamp(refreshAt + LANDING, now + SOONEST, now + LATEST);
+        // Clamped before LANDING is added, so that a refreshAt near the largest Number cannot overflow.
+        return clamp(refreshAt, now + SOONEST - LANDING, now + LATEST - LANDING) + LANDING;
     }
 
     // The failure step after one more failure with this code, from the step before it (0 after an

@@ -15,6 +15,8 @@ module Store {
 
     // A write is skipped below this much free memory (docs/architecture.md, Free memory).
     const MARGIN = 8192;
+    // No value longer than this, in characters, is written.
+    const LONGEST = 256;
 
     // A Session from what is stored. A code without its secret, or the other way round, is no pairing.
     function load(now as Number) as Session {
@@ -34,13 +36,14 @@ module Store {
         }
     }
 
-    // Whether the key now holds the value.
+    // Whether the key now holds the value. Session bounds each value far below LONGEST; this is the
+    // last guard against a large value, which can end the app uncatchably.
     function put(key as String, value as String?) as Boolean {
         if (value == null) {
             Storage.deleteValue(key);
             return true;
         }
-        if (System.getSystemStats().freeMemory < MARGIN) {
+        if (value.length() > LONGEST || System.getSystemStats().freeMemory < MARGIN) {
             return false;
         }
         try {

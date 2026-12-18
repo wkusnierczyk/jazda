@@ -30,6 +30,8 @@ module CadenceTest {
     function noLaterThan5Minutes(logger as Logger) as Boolean {
         Test.assertEqual(Cadence.afterAnswer(NOW, NOW + 286), NOW + 300);
         Test.assertEqual(Cadence.afterAnswer(NOW, NOW + 300), NOW + 300);
+        // The largest Number: clamped before the landing is added, so no overflow into the floor.
+        Test.assertEqual(Cadence.afterAnswer(NOW, 2147483647), NOW + 300);
         return Cadence.afterAnswer(NOW, NOW + 3600) == NOW + 300;
     }
 

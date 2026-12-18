@@ -10,7 +10,7 @@ On its first launch the app asks the backend for a pairing code and shows it und
 - **Closing the app while a code is shown** keeps the code and its claim secret, so opening it again within the claim window resumes the same pairing; an expired one gets a new code.
 - **A token the backend no longer accepts** (`401`, the watch revoked from a companion) is forgotten at once, and the app asks for a new code, under *Pair again with code*.
 
-The token, the device id, and while pairing the code and its claim secret are small stored values (`source/Store.mc`; [`architecture.md`](architecture.md), *On the watch: small values*). The trip itself is held in memory only, until #26 stores it.
+The token, the device id, and while pairing the code and its claim secret are small stored values (`source/Store.mc`; [`architecture.md`](architecture.md), *On the watch: small values*). Each is bounded a little over the length [`api.md`](api.md) gives it (a code 16 characters, a claim secret 64, a token 128, a device id 32), and an answer carrying a longer one is a failure: a large stored value can end the app uncatchably. The trip itself is held in memory only, until #26 stores it.
 
 ## Fetching the active trip
 
@@ -21,7 +21,7 @@ While the app is open it reads `GET /api/trips/active`, one request at a time, e
 - after a failure, 30 s, then 60, 120 and 240 s for each further failure in a row, then every 5 minutes; a `429` starts at 60 s. Every status but `200` and `401` is a failure, the system's own negative codes and `Communications.UNKNOWN_ERROR` (0) included, and so is a `200` whose body is not the read's answer or whose timeline is not one the app can read;
 - never while `System.getDeviceSettings().connectionAvailable` is false, which it reads every 30 s and before each request; the request due goes at the first reading that is true.
 
-Closing the app stops its requests. The timeline is checked before anything reads it (`source/Trip.mc`): every field the app reads must be there and of its type, or the answer is a failure. A timeline of a format version the app does not know shows no trip, and *Update the app*.
+Closing the app stops its requests. The timeline is checked before anything reads it (`source/Trip.mc`): every field the app reads must be there and of its type, its times within the contract's (from 2020 on), or the answer is a failure; so must `refreshAt`, or it counts as absent. A timeline of a format version the app does not know shows no trip, and *Update the app*.
 
 ## The screen
 
