@@ -58,19 +58,68 @@ export const LABEL_MAX_LENGTH = 40;
 export const MAX_BODY_BYTES = 1024;
 
 /**
- * Per user, across its devices: trip searches, each of which costs one call to OJP, whose key
- * allows 50 calls a minute and 20,000 a day for everyone (#12). Checked together with
- * `TOKEN_LIMIT`, so a search refused by either costs neither.
- *
- * TODO(#32): searches are callers of the backend-wide budget of OJP calls, which #32 builds
- * (docs/architecture.md, *Open data: limits, refresh and caching*); a search past it waits.
+ * Per user, across its devices: trip searches and trips stored from a connection, each of which
+ * costs one call to OJP, whose key allows 50 calls a minute and 20,000 a day for everyone (#12).
+ * Checked together with `TOKEN_LIMIT`, so a request refused by either costs neither. They are
+ * callers of the backend-wide budget too (`OJP_BUDGET`), which comes after both.
  */
 export const TRIP_SEARCH_LIMIT: Limit = { requests: 10, windowMs: 10 * MINUTE };
 /**
  * Per user: stop searches, a few for each field the companion fills in, one call to OJP each;
- * room for the stops of every trip search allowed. TODO(#32), as `TRIP_SEARCH_LIMIT`.
+ * room for the stops of every trip search allowed. Callers of the budget, as trip searches are.
  */
 export const STOP_SEARCH_LIMIT: Limit = { requests: 30, windowMs: 10 * MINUTE };
+
+/**
+ * The backend-wide budget of calls to OJP, one key for every user (docs/architecture.md, *Open
+ * data: limits, refresh and caching*, rule 3): the key's own limits, 50 a minute and 20,000 a
+ * day, and the share of them each kind of call may use. Planning (a search, a trip stored) may
+ * use all of it; refreshes stop short, so planning always has room: routine refreshes first, then
+ * those in a decision window. The counts are over a rolling minute and a rolling 24 hours.
+ */
+export const OJP_BUDGET = {
+  perMinute: 50,
+  perDay: 20_000,
+  share: { plan: 1, urgent: 0.9, routine: 0.8 },
+} as const;
+
+/** How many trips one user may keep stored at once. */
+export const MAX_TRIPS = 10;
+/**
+ * How long a trip is kept after its last arrival, the expected one when it is later than
+ * planned. Then it is deleted with everything stored for it; no location history is kept.
+ */
+export const TRIP_GRACE_MS = 60 * MINUTE;
+/**
+ * The longest a trip is kept after its planned arrival, whatever its delay: a trip is never kept
+ * past this, even when its monitor cannot reach open data to learn it arrived.
+ */
+export const TRIP_KEEP_MAX_MS = 24 * 60 * MINUTE;
+
+/**
+ * The trip monitor's refresh interval (docs/architecture.md, *The refresh interval*): every
+ * `routineEarly` from `monitorBefore` the first departure to `rideBefore` it; then every
+ * `urgent` in a decision window (`decisionWindow` before the first departure, before the
+ * arrival at each transfer to the departure from it, and before the alighting), while the last
+ * refresh shows a delay of `delayed` or more at the next departure, transfer or alighting, and
+ * once after a change an alert would act on; every `routine` at other times, to the last
+ * arrival. Never more than once in `urgent`.
+ */
+export const REFRESH = {
+  monitorBefore: 60 * MINUTE,
+  rideBefore: 15 * MINUTE,
+  routineEarly: 5 * MINUTE,
+  routine: 2 * MINUTE,
+  urgent: MINUTE,
+  decisionWindow: 10 * MINUTE,
+  delayed: 2 * MINUTE,
+} as const;
+/**
+ * After a refresh that failed (open data down, rate limited, an answer that cannot be read), the
+ * next is put off by `base`, doubled for each failure in a row up to `max`, and never sooner than
+ * the interval would have it. The trip keeps its last good timeline meanwhile.
+ */
+export const REFRESH_BACKOFF = { base: MINUTE, max: 15 * MINUTE } as const;
 
 /** OJP 2.0 on opentransportdata.swiss: every service is a POST of XML to this one URL. */
 export const OJP_ENDPOINT = "https://api.opentransportdata.swiss/ojp20";

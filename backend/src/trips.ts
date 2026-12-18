@@ -11,6 +11,8 @@ import {
   type Transfer,
   WALK_MAX_MIN,
 } from "./timeline";
+import { OjpError } from "./ojp";
+import { readRefineTrip, type RefineTrip } from "./refine";
 import { at, child, children, textAt, type XmlElement } from "./xml";
 
 // An OJP 2.0 `TripDelivery` read into trips, and a trip compacted into the timeline of
@@ -19,6 +21,16 @@ import { at, child, children, textAt, type XmlElement } from "./xml";
 
 /** OJP's answer did not have the shape this reader needs. */
 export class OjpFormatError extends Error {}
+
+/**
+ * What the log says of a failed call to OJP. An `OjpError`'s message is the client's own (a
+ * status, problem codes, why the XML could not be read); an `OjpFormatError`'s names stops of the
+ * user's trip, which logs never hold (docs/architecture.md, *Security and privacy*), so only its
+ * kind is logged. Never the key.
+ */
+export function failureCause(thrown: OjpError | OjpFormatError): string {
+  return thrown instanceof OjpError ? thrown.message : "an answer the timeline cannot carry";
+}
 
 /**
  * A time at a stop: timetabled, and live when the operator sent live data: the recorded time
@@ -65,6 +77,13 @@ export interface OjpTrip {
   /** The `TripResult`'s id, unique within one delivery. */
   id: string;
   legs: (OjpRide | OjpWalk)[];
+  /** What a refresh sends back to OJP for this trip; `undefined` when OJP left out what it needs. */
+  refine: RefineTrip | undefined;
+  /**
+   * OJP's `Infeasible` on the trip: it cannot be made, for delays or a transfer that cannot be
+   * made. The timeline has no field for it; the monitor treats it as a change to act on.
+   */
+  infeasible: boolean;
 }
 
 export interface TripDelivery {
@@ -264,10 +283,16 @@ function readWalk(leg: XmlElement, walk: XmlElement): OjpWalk {
   return { kind: "walk", seconds, to };
 }
 
-/** The trips of an OJP 2.0 response to a `TripRequest`. */
-export function readTripDelivery(root: XmlElement): TripDelivery {
-  const delivery = at(root, "OJPResponse", "ServiceDelivery", "OJPTripDelivery");
-  if (!delivery) throw new OjpFormatError("no OJPTripDelivery");
+/**
+ * The trips of an OJP 2.0 response to a `TripRequest`, or with `OJPTripRefineDelivery` to a
+ * `TripRefineRequest`, whose trips have the same shape.
+ */
+export function readTripDelivery(
+  root: XmlElement,
+  name: "OJPTripDelivery" | "OJPTripRefineDelivery" = "OJPTripDelivery",
+): TripDelivery {
+  const delivery = at(root, "OJPResponse", "ServiceDelivery", name);
+  if (!delivery) throw new OjpFormatError(`no ${name}`);
   const stamp =
     textAt(delivery, "ResponseTimestamp") ??
     textAt(root, "OJPResponse", "ServiceDelivery", "ResponseTimestamp");
@@ -301,7 +326,11 @@ function readTrip(
     if (walk) return readWalk(leg, walk);
     throw new OjpFormatError("a Leg that is neither timed, transfer nor continuous");
   });
-  return { id, legs };
+  // A trip OJP marks `Cancelled` cancels every ride of it, which the timeline carries.
+  if (isTrue(trip, "Cancelled")) {
+    for (const leg of legs) if (leg.kind === "ride") leg.cancelled = true;
+  }
+  return { id, legs, refine: readRefineTrip(result), infeasible: isTrue(trip, "Infeasible") };
 }
 
 /** At most `max` code points, as the schema counts them. */

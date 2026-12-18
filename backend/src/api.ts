@@ -23,6 +23,7 @@ import {
   tokenUserId,
 } from "./secrets";
 import type { Pairings } from "./pairings";
+import { trips } from "./trip";
 import type { Enrollment, UserLimit, User } from "./user";
 
 // The pairing and device endpoints (docs/api.md). Every request body is read
@@ -30,7 +31,7 @@ import type { Enrollment, UserLimit, User } from "./user";
 // the Durable Object that acts on it, so a body held back by the client
 // neither outlives a revocation nor carries an old time into a limit.
 
-function users(env: Env, userId: string): DurableObjectStub<User> {
+export function users(env: Env, userId: string): DurableObjectStub<User> {
   return env.USERS.get(env.USERS.idFromName(userId));
 }
 
@@ -47,6 +48,9 @@ export interface Caller {
   userId: string;
   tokenHash: string;
   device: Device;
+  /** The user's active trip, if any, and the activation generation that made it so. */
+  activeTripId: string | null;
+  activeGen: number;
 }
 
 /**
@@ -66,7 +70,13 @@ export async function authenticate(
   const result = await users(env, userId).authorize(tokenHash, extra);
   switch (result.status) {
     case "ok":
-      return { userId, tokenHash, device: result.device };
+      return {
+        userId,
+        tokenHash,
+        device: result.device,
+        activeTripId: result.activeTripId,
+        activeGen: result.activeGen,
+      };
     case "rate-limited":
       return rateLimited(result.retryAfterSeconds);
     case "unauthorized":
@@ -232,7 +242,10 @@ export async function listDevices(request: Request, env: Env): Promise<Response>
   });
 }
 
-/** `DELETE /api/devices/{id}`: revokes a device of the caller's user, itself included. */
+/**
+ * `DELETE /api/devices/{id}`: revokes a device of the caller's user, itself included. The last
+ * device ends the user, and its trips are deleted with it.
+ */
 export async function revokeDevice(
   request: Request,
   env: Env,
@@ -241,7 +254,14 @@ export async function revokeDevice(
   const caller = await authenticate(request, env);
   if (caller instanceof Response) return caller;
   if (!isId(deviceId)) return error(404, "no such device");
-  const revoked = await users(env, caller.userId).revokeDevice(deviceId);
-  if (!revoked) return error(404, "no such device");
+  const endedTrips = await users(env, caller.userId).revokeDevice(deviceId);
+  if (endedTrips === null) return error(404, "no such device");
+  // A trip whose object cannot be reached now ends by itself after its arrival.
+  const deleted = await Promise.allSettled(
+    endedTrips.map((tripId) => trips(env, tripId).remove(caller.userId)),
+  );
+  for (const result of deleted) {
+    if (result.status === "rejected") console.error("trip not deleted with its user");
+  }
   return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
 }

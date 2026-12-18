@@ -124,6 +124,32 @@ ${place(query.to, query.arriveBy)}
   );
 }
 
+/**
+ * A `TripRefineRequest` for one stored trip (docs/architecture.md, *What one monitored trip
+ * costs*): the `TripResult` of an earlier answer (`writeTripResult` in `refine.ts`), with no
+ * `RefineLegRef`, so that every leg is open to refinement, live data in, places in (their
+ * coordinates) and nothing large: no track geometry, turn descriptions or situations. Situations
+ * stay out until the alerts read them (#32); the parser would skip them anyway.
+ */
+export function tripRefineRequest(call: OjpCall, tripResult: string): string {
+  return envelope(
+    call,
+    `<OJPTripRefineRequest>
+  <siri:RequestTimestamp>${escapeXml(call.now.toISOString())}</siri:RequestTimestamp>
+  <RefineParams>
+    <UseRealtimeData>full</UseRealtimeData>
+    <IncludeTrackSections>false</IncludeTrackSections>
+    <IncludeLegProjection>false</IncludeLegProjection>
+    <IncludeTurnDescription>false</IncludeTurnDescription>
+    <IncludePlacesContext>true</IncludePlacesContext>
+    <IncludeSituationsContext>false</IncludeSituationsContext>
+    <IncludeIntermediateStops>true</IncludeIntermediateStops>
+  </RefineParams>
+  ${tripResult}
+</OJPTripRefineRequest>`,
+  );
+}
+
 /** A `LocationInformationRequest` for stops whose name matches what the user typed. */
 export function stopRequest(call: OjpCall, name: string): string {
   return envelope(
@@ -211,6 +237,16 @@ export const REQUEST_PROBLEMS: ReadonlySet<string> = new Set([
   "TRIP_DESTINATIONEQUIVALENT",
 ]);
 
+/**
+ * The problem codes of a refine that say OJP cannot find the trip it was sent, or a leg of it:
+ * the trip is then refreshed by searching for it again.
+ */
+export const REFINE_UNKNOWN_PROBLEMS: ReadonlySet<string> = new Set([
+  "REFINE_OBJECTNOTFOUND",
+  "TRIP_REFINE_LEG_UNKNOWN",
+  "REFINE_PROFILENOTSUPPORTED",
+]);
+
 /** The problem codes that say a stop of the request is not known. */
 export const UNKNOWN_PLACE_PROBLEMS: ReadonlySet<string> = new Set([
   "TRIP_ORIGINUNKNOWN",
@@ -244,4 +280,21 @@ export function problems(root: XmlElement): string[] {
     if (/^[A-Z][A-Z0-9_]+$/.test(text)) codes.push(text);
   }
   return codes;
+}
+
+/**
+ * For an answer with no results: an empty list when OJP says nothing matched; otherwise a
+ * failure when it reports a problem that is not a note, or a false status. OJP failing is not
+ * the same as finding nothing.
+ */
+export function failedEmpty(root: XmlElement): void {
+  const codes = problems(root);
+  if (codes.some((code) => NO_MATCH_PROBLEMS.has(code))) return;
+  const failures = codes.filter((code) => !NOTE_PROBLEMS.has(code));
+  if (failures.length > 0) {
+    throw new OjpError("unavailable", `OJP answered no results with ${failures.join(", ")}`);
+  }
+  if (statusFalse(root)) {
+    throw new OjpError("unavailable", "OJP answered no results with a false status");
+  }
 }
