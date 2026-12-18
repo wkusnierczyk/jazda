@@ -150,7 +150,7 @@ The app fetches only while it is open (in 0.1.0 it has no background service; a 
 |:--|:--|
 | The launch | At once |
 | An answer, with or without a trip | At `refreshAt` plus 15 s, the time a refresh takes to land (an OJP call gives up after 10 s, *Durable Objects*), but no sooner than 30 s and no later than 5 minutes after the answer |
-| An answer without a usable `refreshAt` (missing, or not a number) | 5 minutes after it |
+| An answer without a usable `refreshAt` (missing, not a number, or outside the timeline's times, before 2020) | 5 minutes after it |
 | A failure: a negative code, a `5xx`, a `429` | 30 s after it, then 60 s, 120 s and 240 s after each further failure in a row, then every 5 minutes until an answer comes. A `429` starts at 60 s |
 | A `401` | None: the token is no longer valid, and the app pairs again ([`api.md`](api.md), *Pairing*) |
 | Any other status (`400`, `403`, `404`, `413`, ...) | As a failure, above |
@@ -228,7 +228,7 @@ The watch never stores location history. GPS fixes are used for progress and the
 
 `Application.Storage` does not take a large value safely. On an epix Pro (Gen 2) 47 mm with Connect IQ 6.0.4, one `Storage.setValue()` of a 5,000-byte value ended the app with an Out Of Memory error, which no `catch` stops, with about 26 KB free; a 372-byte value was fine. The documented limit of 32 KB a value is not the one that bites. A call costs about 18 ms a `setValue` and 14 ms a `getValue`, whatever the size, so reads and writes are budgeted by count. (Measured with Heartrate Time, [#15 there](https://github.com/wkusnierczyk/garmin-heartrate-time/issues/15); recorded in the owner's garmin-playbook, `reference/storage.md`.)
 
-So every value the watch stores is a few hundred bytes at most, free memory is checked before every write, and a trip switches from one revision to the next whole. The watch app's trip and ticket keys (the pairing, #24, adds four short strings besides: `token`, `device`, and while pairing `pairCode` and `pairSecret`, each bounded to at most 128 characters; [`watch-app.md`](watch-app.md), *Pairing*); the face's own store (#31) has the same trip keys, and `tripRepair`. In 0.1.0 the watch stores only the active trip; a next trip, when the app keeps one, has the same scheme under its own index, `next`.
+So every value the watch stores is a few hundred bytes at most, free memory is checked before every write, and a trip switches from one revision to the next whole. The watch app's trip and ticket keys (the pairing, #24, adds a few short values besides: `token`, `device`, and while pairing `pairCode`, `pairSecret` and `pairAt` (when the code came), each string at most 128 characters; [`watch-app.md`](watch-app.md), *Pairing*); the face's own store (#31) has the same trip keys, and `tripRepair`. In 0.1.0 the watch stores only the active trip; a next trip, when the app keeps one, has the same scheme under its own index, `next`.
 
 | Key | Value | Size |
 |:--|:--|:--|

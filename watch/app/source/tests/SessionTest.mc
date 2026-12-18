@@ -43,10 +43,10 @@ module SessionTest {
     (:test)
     function pairingFromCodeToTrip(logger as Logger) as Boolean {
         var s = unpaired();
-        Test.assertEqual(s.status(), Session.GETTING_CODE);
+        Test.assertEqual(s.status(NOW), Session.GETTING_CODE);
         Test.assertEqual(round(s, NOW, 201, codeAnswer()), Session.CODE);
         Test.assertMessage("K7M3QX".equals(s.code) && SECRET.equals(s.claimSecret) && s.changed, "code kept");
-        Test.assertEqual(s.status(), Session.WAITING);
+        Test.assertEqual(s.status(NOW), Session.WAITING);
         // Not before pollSeconds.
         Test.assertEqual(s.request(NOW + 4, true), Session.NONE);
         Test.assertEqual(round(s, NOW + 5, 200, {"status" => "pending", "pollSeconds" => 5}), Session.CLAIM);
@@ -56,9 +56,9 @@ module SessionTest {
         Test.assertEqual(round(s, NOW + 10, 200, paired), Session.CLAIM);
         Test.assertMessage(TOKEN.equals(s.token) && "sample-device".equals(s.deviceId)
             && "Sample laptop".equals(s.pairedWith) && s.code == null && s.claimSecret == null, "paired");
-        Test.assertEqual(s.status(), Session.LOADING);
+        Test.assertEqual(s.status(NOW), Session.LOADING);
         Test.assertEqual(round(s, NOW + 10, 200, tripAnswer(NOW + 60)), Session.TRIP);
-        Test.assertMessage(s.trip != null && s.status() == Session.FINE, "trip held");
+        Test.assertMessage(s.trip != null && s.status(NOW) == Session.FINE, "trip held");
         return s.due == NOW + 75;
     }
 
@@ -96,7 +96,7 @@ module SessionTest {
         var s = unpaired();
         round(s, NOW, 201, codeAnswer());
         round(s, NOW + 5, -104, null);
-        Test.assertMessage("K7M3QX".equals(s.code) && s.status() == Session.FAILING && s.failure == -104, "kept");
+        Test.assertMessage("K7M3QX".equals(s.code) && s.status(NOW) == Session.FAILING && s.failure == -104, "kept");
         Test.assertEqual(s.due, NOW + 35);
         return s.request(NOW + 35, true) == Session.CLAIM;
     }
@@ -118,7 +118,8 @@ module SessionTest {
     (:test)
     function whatWasStoredResumes(logger as Logger) as Boolean {
         var s = new Session(null, null, "K7M3QX", SECRET, NOW);
-        Test.assertEqual(s.status(), Session.WAITING);
+        s.codeAt = NOW - 60;
+        Test.assertEqual(s.status(NOW), Session.WAITING);
         Test.assertEqual(s.request(NOW, true), Session.CLAIM);
         // A code without its secret is no pairing.
         Test.assertEqual(new Session(null, null, "K7M3QX", null, NOW).request(NOW, true), Session.CODE);
@@ -151,10 +152,10 @@ module SessionTest {
         var s = paired();
         round(s, NOW, 200, tripAnswer(NOW + 60));
         round(s, NOW + 75, 200, {"timeline" => null});
-        Test.assertMessage(s.trip == null && s.index == null && s.status() == Session.NO_TRIP && s.step == 0, "none");
+        Test.assertMessage(s.trip == null && s.index == null && s.status(NOW) == Session.NO_TRIP && s.step == 0, "none");
         Test.assertEqual(s.due, NOW + 375);
         round(s, NOW + 375, 200, {"timeline" => null, "refreshAt" => NOW + 675});
-        return s.due == NOW + 675 && s.status() == Session.NO_TRIP;
+        return s.due == NOW + 675 && s.status(NOW) == Session.NO_TRIP;
     }
 
     // A timeline of a later format: no trip shown, the app says to update; read again on the cadence.
@@ -162,7 +163,7 @@ module SessionTest {
     function aLaterFormatSaysUpdate(logger as Logger) as Boolean {
         var s = paired();
         round(s, NOW, 200, {"timeline" => {"v" => 2}, "refreshAt" => NOW + 60});
-        return s.trip == null && s.status() == Session.OUTDATED && s.step == 0 && s.due == NOW + 75;
+        return s.trip == null && s.status(NOW) == Session.OUTDATED && s.step == 0 && s.due == NOW + 75;
     }
 
     // A 401: the token is forgotten, and a new code asked for at once.
@@ -173,7 +174,7 @@ module SessionTest {
         s.changed = false;
         round(s, NOW + 75, 401, null);
         Test.assertMessage(s.token == null && s.deviceId == null && s.trip == null && s.unpaired && s.changed, "unpaired");
-        Test.assertEqual(s.status(), Session.GETTING_CODE);
+        Test.assertEqual(s.status(NOW), Session.GETTING_CODE);
         return s.request(NOW + 75, true) == Session.CODE;
     }
 
@@ -187,7 +188,7 @@ module SessionTest {
             var s = paired();
             round(s, NOW, 200, tripAnswer(NOW + 60));
             round(s, NOW + 75, codes[i], codes[i] == 201 || codes[i] == 204 ? tripAnswer(null) : null);
-            Test.assertMessage(s.trip != null && s.status() == Session.FAILING && s.failure == codes[i],
+            Test.assertMessage(s.trip != null && s.status(NOW) == Session.FAILING && s.failure == codes[i],
                 "code " + codes[i]);
             Test.assertEqualMessage(s.due, NOW + 75 + (codes[i] == 429 ? 60 : 30), "code " + codes[i]);
         }
@@ -203,7 +204,7 @@ module SessionTest {
         for (var i = 0; i < bodies.size(); i++) {
             var s = paired();
             round(s, NOW, 200, bodies[i]);
-            Test.assertMessage(s.trip == null && s.status() == Session.FAILING && s.failure == 200, "body " + i);
+            Test.assertMessage(s.trip == null && s.status(NOW) == Session.FAILING && s.failure == 200, "body " + i);
         }
         return true;
     }
@@ -230,7 +231,7 @@ module SessionTest {
     function offlineSendsNothing(logger as Logger) as Boolean {
         var s = paired();
         Test.assertEqual(s.request(NOW, false), Session.NONE);
-        Test.assertMessage(s.offline && s.status() == Session.OFFLINE, "offline");
+        Test.assertMessage(s.offline && s.status(NOW) == Session.OFFLINE, "offline");
         // Looks every 30 s, not at the request due.
         Test.assertEqual(s.wake(NOW), 30);
         Test.assertEqual(s.request(NOW + 30, true), Session.TRIP);
@@ -311,7 +312,7 @@ module SessionTest {
         Test.assertEqual(s.request(NOW, true), Session.TRIP);
         s.stop();
         s.answer(401, null, NOW + 1);
-        Test.assertMessage(TOKEN.equals(s.token) && s.step == 0 && !s.changed && s.status() == Session.LOADING, "dropped");
+        Test.assertMessage(TOKEN.equals(s.token) && s.step == 0 && !s.changed && s.status(NOW) == Session.LOADING, "dropped");
         Test.assertEqual(s.request(NOW + 1, true), Session.NONE);
         var u = unpaired();
         u.stop();
@@ -328,7 +329,7 @@ module SessionTest {
         Test.assertMessage(!s.abandoned && s.inFlight == Session.TRIP, "still waiting");
         Test.assertEqual(s.request(NOW + 120, true), Session.NONE);
         Test.assertMessage(s.abandoned && s.inFlight == Session.NONE && s.failure == Cadence.NO_ANSWER
-            && s.status() == Session.FAILING, "given up");
+            && s.status(NOW) == Session.FAILING, "given up");
         Test.assertEqual(s.due, NOW + 150);
         return s.request(NOW + 150, true) == Session.TRIP;
     }
@@ -366,9 +367,39 @@ module SessionTest {
     function refreshAtWithoutATimelineKeyIsNoTrip(logger as Logger) as Boolean {
         var s = paired();
         round(s, NOW, 200, {"refreshAt" => NOW + 300});
-        Test.assertMessage(s.status() == Session.NO_TRIP && s.step == 0 && s.due == NOW + 300, "no trip");
+        Test.assertMessage(s.status(NOW) == Session.NO_TRIP && s.step == 0 && s.due == NOW + 300, "no trip");
         s = paired();
         round(s, NOW, 200, {"refreshAt" => 5});
-        return s.status() == Session.FAILING;
+        return s.status(NOW) == Session.FAILING;
+    }
+
+    // A code is shown for its 5 minutes from when it came, and no longer: one typed after it expired
+    // gets a 404, the owner's sign of an interception. The claims go on until the backend ends the
+    // pairing, since a code redeemed in time has a claim window of its own.
+    (:test)
+    function anExpiredCodeIsNotShown(logger as Logger) as Boolean {
+        var s = unpaired();
+        round(s, NOW, 201, codeAnswer());
+        Test.assertMessage("K7M3QX".equals(s.shown(NOW + 299)) && s.status(NOW + 299) == Session.WAITING, "live");
+        Test.assertMessage(s.shown(NOW + 300) == null && s.status(NOW + 300) == Session.GETTING_CODE, "expired");
+        // A failed claim keeps the code, not past its life.
+        round(s, NOW + 5, -104, null);
+        Test.assertMessage(s.shown(NOW + 301) == null, "not past its life");
+        Test.assertEqual(s.request(NOW + 301, true), Session.CLAIM);
+        // A clock behind the code's time shows nothing either.
+        Test.assertMessage(s.shown(NOW - 1) == null, "a clock behind");
+        // A stored pairing without its time is not shown, and is still claimed.
+        var stored = new Session(null, null, "K7M3QX", SECRET, NOW);
+        return stored.shown(NOW) == null && stored.request(NOW, true) == Session.CLAIM;
+    }
+
+    // answerTo says whether it took the answer, so a dropped one is logged as dropped.
+    (:test)
+    function answerToSaysWhetherItTookTheAnswer(logger as Logger) as Boolean {
+        var s = paired();
+        Test.assertMessage(!s.answerTo(s.seq, 200, null, NOW), "nothing in flight");
+        s.request(NOW, true);
+        Test.assertMessage(!s.answerTo(s.seq - 1, 401, null, NOW), "an earlier request");
+        return s.answerTo(s.seq, 200, tripAnswer(null), NOW) && s.trip != null;
     }
 }

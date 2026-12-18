@@ -6,11 +6,11 @@ What the watch app does today, and where in `watch/app/` it does it. Its design 
 
 On its first launch the app asks the backend for a pairing code and shows it under *Pair with code*; the status line says *Enter it in the web app*. Once a companion has submitted the code, the app collects its own token and shows the active trip. It polls for the token every `pollSeconds` the backend gives (5 s, kept between 5 and 60), never with two polls in flight ([`api.md`](api.md), *Pairing*).
 
-- **A code expires** after 5 minutes unredeemed: the next poll is answered `404`, and the app asks for a new code and shows it.
-- **Closing the app while a code is shown** keeps the code and its claim secret, so opening it again within the claim window resumes the same pairing; an expired one gets a new code.
+- **A code expires** after 5 minutes unredeemed. The app shows it for those 5 minutes from when it came and no longer (`------` and *Getting a code* after), since a code typed after it expired is refused with a `404`, which a companion takes as a sign that someone else redeemed it. It goes on claiming until the backend answers `404`, then asks for a new code and shows it.
+- **Closing the app while a code is shown** keeps the code, its claim secret and when it came, so opening it again within the claim window resumes the same pairing, showing the code for what is left of its 5 minutes; an expired one gets a new code.
 - **A token the backend no longer accepts** (`401`, the watch revoked from a companion) is forgotten at once, and the app asks for a new code, under *Pair again with code*.
 
-The token, the device id, and while pairing the code and its claim secret are small stored values (`source/Store.mc`; [`architecture.md`](architecture.md), *On the watch: small values*). Each is bounded a little over the length [`api.md`](api.md) gives it (a code 16 characters, a claim secret 64, a token 128, a device id 32; the companion's label, shown but not stored, 40): an answer with a longer code, claim secret or token is a failure, and a longer device id or label is dropped. A large stored value can end the app uncatchably. The trip itself is held in memory only, until #26 stores it.
+The token, the device id, and while pairing the code, its claim secret and its time are small stored values (`source/Store.mc`; [`architecture.md`](architecture.md), *On the watch: small values*). Each is bounded a little over the length [`api.md`](api.md) gives it (a code 16 characters, a claim secret 64, a token 128, a device id 32; the companion's label, shown but not stored, 40): an answer with a longer code, claim secret or token is a failure, and a longer device id or label is dropped. A large stored value can end the app uncatchably. The trip itself is held in memory only, until #26 stores it.
 
 ## Fetching the active trip
 
@@ -28,7 +28,7 @@ Closing the app stops its requests. A `200` with a usable `refreshAt` and no `ti
 
 | State | What it shows |
 |:--|:--|
-| Unpaired | *Pair with code* and the code; `------` until the backend has given one |
+| Unpaired | *Pair with code* and the code; `------` until the backend has given one, and once it is older than 5 minutes |
 | Paired, a trip | The first ride's line and direction; its expected departure, boarding stop and platform; the last ride's expected arrival and alighting stop; the number of changes; the data's age in minutes, from `fetchedAt` |
 | Paired, no trip | *Jazda*, and after a pairing in this session, *Paired with* the companion's label |
 
@@ -36,4 +36,4 @@ Under it, the status line, when there is something to say: *Offline*, *Failed (c
 
 ## Its log
 
-A sideloaded build writes a line to `GARMIN/Apps/LOGS/Jazda.TXT` (created by `make sideload`) for each request it sends and each answer: the time, the status code, the status line's state, the seconds to the next request, and while pairing the code shown. Never the token, the claim secret or the trip.
+A sideloaded build writes a line to `GARMIN/Apps/LOGS/Jazda.TXT` (created by `make sideload`) for each request it sends and each answer: the time, the status code, the status line's state, the seconds to the next request, and while pairing the code shown; a late answer it drops (to a request given up or cancelled) as `drop` and its code. Never the token, the claim secret or the trip.

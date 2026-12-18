@@ -68,12 +68,16 @@ class Fetcher {
             return;
         }
         var now = Time.now().value();
-        session.answerTo(context as Number, code, data, now);
         // The device log (GARMIN/Apps/LOGS/Jazda.TXT, when make sideload has created it): the time, the
         // code, the status (Session's enum), the seconds to the next request, and the pairing code the
-        // screen shows; never a token, a claim secret or the trip.
-        System.println(now + " answer " + code + " status " + session.status() + " next " + (session.due - now)
-            + (session.code != null ? " code " + session.code : ""));
+        // screen shows; never a token, a claim secret or the trip. A late answer dropped is logged as such.
+        if (!session.answerTo(context as Number, code, data, now)) {
+            System.println(now + " drop " + code);
+            return;
+        }
+        var shown = session.shown(now);
+        System.println(now + " answer " + code + " status " + session.status(now) + " next " + (session.due - now)
+            + (shown != null ? " code " + shown : ""));
         Store.save(session);
         onWake();
     }

@@ -10,7 +10,7 @@ module StoreTest {
     const NOW = 1773296000;
 
     function clear() as Void {
-        var keys = [Store.TOKEN, Store.DEVICE, Store.CODE, Store.SECRET] as Array<String>;
+        var keys = [Store.TOKEN, Store.DEVICE, Store.CODE, Store.SECRET, Store.CODE_AT] as Array<String>;
         for (var i = 0; i < keys.size(); i++) {
             Storage.deleteValue(keys[i]);
         }
@@ -31,14 +31,17 @@ module StoreTest {
         var s = new Session(null, null, null, null, NOW);
         s.code = "K7M3QX";
         s.claimSecret = "sample-claim-secret";
+        s.codeAt = NOW - 60;
         s.changed = true;
         Store.save(s);
         Test.assertMessage(!s.changed, "saved");
         var back = Store.load(NOW);
         Test.assertMessage("K7M3QX".equals(back.code) && "sample-claim-secret".equals(back.claimSecret)
             && !back.paired(), "pairing back");
+        Test.assertMessage(back.codeAt == NOW - 60, "codeAt back");
         s.code = null;
         s.claimSecret = null;
+        s.codeAt = null;
         s.token = "jz1.sample.secret";
         s.deviceId = "sample-device";
         s.changed = true;

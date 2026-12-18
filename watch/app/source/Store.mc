@@ -12,6 +12,8 @@ module Store {
     const DEVICE = "device";
     const CODE = "pairCode";
     const SECRET = "pairSecret";
+    // When the code came (Session.codeAt), so that a reopened app shows it only for the rest of its life.
+    const CODE_AT = "pairAt";
 
     // A write is skipped below this much free memory (docs/architecture.md, Free memory).
     const MARGIN = 8192;
@@ -20,8 +22,13 @@ module Store {
 
     // A Session from what is stored. A code without its secret, or the other way round, is no pairing.
     function load(now as Number) as Session {
-        return new Session(string(Storage.getValue(TOKEN)), string(Storage.getValue(DEVICE)),
+        var s = new Session(string(Storage.getValue(TOKEN)), string(Storage.getValue(DEVICE)),
             string(Storage.getValue(CODE)), string(Storage.getValue(SECRET)), now);
+        var at = Storage.getValue(CODE_AT);
+        if (s.code != null && at instanceof Number) {
+            s.codeAt = at;
+        }
+        return s;
     }
 
     // The session's pairing values, written when they changed; a key with no value is deleted. A write
@@ -31,19 +38,20 @@ module Store {
         if (!s.changed) {
             return;
         }
-        if (put(TOKEN, s.token) && put(DEVICE, s.deviceId) && put(CODE, s.code) && put(SECRET, s.claimSecret)) {
+        if (put(TOKEN, s.token) && put(DEVICE, s.deviceId) && put(CODE, s.code) && put(SECRET, s.claimSecret)
+                && put(CODE_AT, s.codeAt)) {
             s.changed = false;
         }
     }
 
     // Whether the key now holds the value. Session bounds each value far below LONGEST; this is the
     // last guard against a large value, which can end the app uncatchably.
-    function put(key as String, value as String?) as Boolean {
+    function put(key as String, value as String or Number or Null) as Boolean {
         if (value == null) {
             Storage.deleteValue(key);
             return true;
         }
-        if (value.length() > LONGEST || System.getSystemStats().freeMemory < MARGIN) {
+        if ((value instanceof String && value.length() > LONGEST) || System.getSystemStats().freeMemory < MARGIN) {
             return false;
         }
         try {

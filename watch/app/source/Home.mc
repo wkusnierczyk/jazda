@@ -31,7 +31,7 @@ class HomeView extends WatchUi.View {
         if (s != null && !s.paired()) {
             lines.add(text(s.unpaired ? Rez.Strings.PairAgain : Rez.Strings.Pair));
             fonts.add(Graphics.FONT_SMALL);
-            var code = s.code;
+            var code = s.shown(now);
             lines.add(code != null ? code : text(Rez.Strings.NoCode));
             fonts.add(Graphics.FONT_LARGE);
         } else if (s != null && trip != null) {
@@ -58,7 +58,7 @@ class HomeView extends WatchUi.View {
             }
         }
         if (s != null) {
-            var status = statusText(s);
+            var status = statusText(s, now);
             if (status != null) {
                 lines.add(status);
                 fonts.add(Graphics.FONT_XTINY);
@@ -92,8 +92,8 @@ class HomeView extends WatchUi.View {
     }
 
     // The status line's text, or null when there is nothing to say.
-    private function statusText(s as Session) as String? {
-        var st = s.status();
+    private function statusText(s as Session, now as Number) as String? {
+        var st = s.status(now);
         if (st == Session.FINE) {
             return null;
         }

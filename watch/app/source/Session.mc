@@ -57,6 +57,9 @@ class Session {
     const ID_MOST = 32;
     const LABEL_MOST = 40;
 
+    // How long a code lives unredeemed (docs/api.md, Pairing).
+    const CODE_LIFE = 300;
+
     // How long a request may stay in flight before it counts as a failure, Cadence.NO_ANSWER: the
     // system's own time-outs come sooner, but a request whose callback never comes (the phone's app
     // ended mid-request) would otherwise stop every request after it while the app is open.
@@ -65,8 +68,12 @@ class Session {
     // The backend's token for this watch, and its device id there; null when unpaired.
     var token as String?;
     var deviceId as String?;
-    // While pairing: the code shown and the claim secret kept; null before the backend gives them.
+    // While pairing: the code shown and the claim secret kept; null before the backend gives them. And
+    // when the code came, by the watch's clock: it is shown for CODE_LIFE from then and no longer
+    // (shown), since a code typed after it expired is refused with a 404, which docs/api.md makes the
+    // owner's sign that someone else redeemed it. The claims go on until the backend ends the pairing.
     var code as String?;
+    var codeAt as Number?;
     var claimSecret as String?;
     // The label the companion that redeemed the code gave itself, for display only.
     var pairedWith as String?;
@@ -171,11 +178,13 @@ class Session {
     }
 
     // The answer to request number n: dropped unless n is the latest request's, as a cancelled or
-    // abandoned request's late answer would be.
-    function answerTo(n as Number, code as Number, data as Object?, now as Number) as Void {
-        if (n == seq) {
-            answer(code, data, now);
+    // abandoned request's late answer would be. Whether it was taken.
+    function answerTo(n as Number, code as Number, data as Object?, now as Number) as Boolean {
+        if (n != seq || inFlight == NONE) {
+            return false;
         }
+        answer(code, data, now);
+        return true;
     }
 
     // The answer to the request in flight: the status code (negative for the system's own errors) and
@@ -202,6 +211,7 @@ class Session {
             if (c != null && s != null) {
                 code = c;
                 claimSecret = s;
+                codeAt = now;
                 changed = true;
                 poll = pollSeconds(d);
                 succeed(now + poll);
@@ -231,6 +241,7 @@ class Session {
                 deviceId = Session.text(id, ID_MOST);
                 pairedWith = Session.text(d.get("pairedWith"), LABEL_MOST);
                 code = null;
+                codeAt = null;
                 claimSecret = null;
                 unpaired = false;
                 answered = false;
@@ -293,6 +304,7 @@ class Session {
 
     private function forgetPairing() as Void {
         code = null;
+        codeAt = null;
         claimSecret = null;
         changed = true;
     }
@@ -320,8 +332,14 @@ class Session {
         return p instanceof Number ? Cadence.clamp(p, POLL_LEAST, POLL_MOST) : POLL;
     }
 
-    // What the status line says, the most pressing first.
-    function status() as Number {
+    // The code to show at now: the code, until CODE_LIFE after it came; null before or after.
+    function shown(now as Number) as String? {
+        var at = codeAt;
+        return at != null && now >= at && now - at < CODE_LIFE ? code : null;
+    }
+
+    // What the status line says at now, the most pressing first.
+    function status(now as Number) as Number {
         if (offline) {
             return OFFLINE;
         }
@@ -329,7 +347,7 @@ class Session {
             return FAILING;
         }
         if (token == null) {
-            return code == null ? GETTING_CODE : WAITING;
+            return shown(now) == null ? GETTING_CODE : WAITING;
         }
         if (!answered) {
             return LOADING;
