@@ -1,0 +1,12 @@
+// The backend's Worker. No account id, route or secret is committed here: the
+// deploy (account, route, the open data API key as a Worker secret) is the
+// owner's step, #15.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "jazda",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
+  // No usage telemetry from local runs and CI.
+  "send_metrics": false
+}

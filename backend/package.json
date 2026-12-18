@@ -1,0 +1,25 @@
+{
+  "name": "jazda-backend",
+  "version": "0.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "types": "wrangler types",
+    "build": "npm run types && tsc --noEmit -p tsconfig.json && tsc --noEmit -p test/tsconfig.json && tsc --noEmit -p tsconfig.node.json && wrangler deploy --dry-run --outdir dist",
+    "test": "vitest run",
+    "dev": "wrangler dev",
+    "lint": "npm run types && eslint --max-warnings 0 .",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.13.0",
+    "@eslint/js": "10.0.1",
+    "@types/node": "26.6.12",
+    "eslint": "10.17.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0",
+    "vitest": "5.1.2",
+    "wrangler": "4.176.0"
+  }
+}
