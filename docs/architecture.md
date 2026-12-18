@@ -82,7 +82,7 @@ A trip's monitor (the Durable Object per active trip, *Storage and persistence*)
 | Per trip | Calls |
 |:--|--:|
 | Planning: the `TripRequest` of the search, a re-plan now and then | 1 to 3 OJP |
-| Monitoring: one `TripRefineRequest` a refresh, from 15 minutes before the first departure to the last arrival | about 30 OJP for 45 monitored minutes (below) |
+| Monitoring: one `TripRefineRequest` a refresh, from 15 minutes before the first departure to the last arrival | about 33 OJP for 45 monitored minutes (below) |
 | Formation, per train and day, shared (*The caching rule*) | 2 to 4, on the formation key |
 | Situations: the `PtSituation`s that come in the OJP answers | 0 extra |
 
@@ -90,11 +90,11 @@ A trip's monitor (the Durable Object per active trip, *Storage and persistence*)
 
 **Adaptive**:
 
-- **60 s** within 10 minutes of a boarding, a transfer or the alighting, and whenever a delay of 2 minutes or more has been seen: where a change makes the user act.
-- **120 s** otherwise while the trip is under way.
-- **5 min** from the trip's activation to 15 minutes before its first departure; **none** after the last arrival.
+- **5 min** from the trip's activation to 15 minutes before its first departure.
+- **60 s** in a decision window, where a change makes the user act: the 10 minutes before the first departure; from 10 minutes before the arrival at a transfer to the departure from it; the 10 minutes before the alighting. And whenever a delay of 2 minutes or more has been seen.
+- **120 s** at every other time from 15 minutes before the first departure to the last arrival; **none** after it.
 
-The windows start at 10 minutes and may grow to 15 once live trips show what they miss. A direct ride monitored for 45 minutes, 20 of them near its boarding or alighting, costs about 30 calls; a transfer adds a window.
+The windows start at 10 minutes and may grow to 15 once live trips show what they miss. A direct ride of 30 minutes, monitored for 45, costs about 33 calls: 10 in the window before its departure, 10 in the one before its alighting, and about 13 at 120 s for the 25 minutes between and before. A transfer adds a window, about 5 calls more.
 
 **How many users each interval fits**, with two trips a day of 45 monitored minutes each, and the budget at 90 % of the key (below: 45 a minute, 18,000 a day), the rest kept for planning and retries:
 
@@ -102,21 +102,21 @@ The windows start at 10 minutes and may grow to 15 once live trips show what the
 |:--|--:|--:|--:|
 | 60 s throughout | 90 | about 200 | about 120 |
 | 120 s throughout | 45 | about 400 | about 240 |
-| Adaptive, about 30 a trip | 60 | about 300 | about 180 |
+| Adaptive, about 33 a trip | 65 | about 280 | about 165 |
 
-\* If a quarter of a day's trips start in its busiest hour, about 0.375 × N trips are monitored at once, each making one call an interval. The adaptive figure takes its average rate, two calls in three minutes; trips that crowd into their windows together raise it. **The per-minute limit binds first, at rush hour.**
+\* If a quarter of a day's trips start in its busiest hour, about 0.375 × N trips are monitored at once, each making one call an interval. The adaptive figure takes its average rate, about 0.72 calls a minute; trips that crowd into their windows together raise it. **The per-minute limit binds first, at rush hour.**
 
-For 0.1.0, one user's two trips a day cost about 60 calls, 0.3 % of the day's limit, and never more than one a minute. **Past about 100 to 200 users** (the per-minute figures, with a margin) the free key no longer carries a monitor per trip, at any interval: 1,000 users at 60 s would be about 90,000 calls a day, 4.5 times the limit. Whether a public version goes there, and how, is open for the owner ([`decisions.md`](decisions.md)). The ways out: share refreshes by vehicle journey (`TripInfoRequest` per `JourneyRef` and `OperatingDayRef`, one call for every user on the same train), the CHF 500 tier, or GTFS-RT (one feed for the whole country, but large, and its trip ids must be matched to OJP's).
+For 0.1.0, one user's two trips a day cost about 65 calls, 0.3 % of the day's limit, and never more than one a minute. **Past about 100 to 200 users** (the per-minute figures, with a margin) the free key no longer carries a monitor per trip at this cadence. The budget can stretch refreshes further, at the cost of the freshness the watch shows, but not by a factor: 1,000 users at 60 s would be about 90,000 calls a day, 4.5 times the limit. Whether a public version goes there, and how, is open for the owner ([`decisions.md`](decisions.md)). The ways out: share refreshes by vehicle journey (`TripInfoRequest` per `JourneyRef` and `OperatingDayRef`, one call for every user on the same train), the CHF 500 tier, or GTFS-RT (one feed for the whole country, but large, and its trip ids must be matched to OJP's).
 
 ### The caching rule
 
-1. **Only the trip monitor's alarm calls OJP to refresh.** A read by the watch app, the face or a companion returns what the monitor stored last, and never causes a fetch, so reads cost no OJP calls however often they come. A companion's "refresh now" brings the monitor's alarm forward if its last refresh is more than 30 s old, and otherwise gets the stored state.
+1. **Only the trip monitor's alarm calls OJP to refresh.** A read by the watch app, the face or a companion returns what the monitor stored last, and never causes a fetch, so reads cost no OJP calls however often they come. A companion's "refresh now" brings the monitor's alarm forward, to no sooner than 60 s after its last refresh and only as the budget allows, so a trip is never refreshed more than once a minute, and the estimates for 60 s throughout (below) cover it.
 2. **What has no user in it is fetched once and shared.** Formation per `evu`, `trainNumber` and `operationDate`, in KV (*Storage and persistence*), fetched at activation and about 10 minutes before boarding; situations, when SIRI-SX comes (below); later, refreshes per vehicle journey.
-3. **One budget for the whole backend.** A single Durable Object counts the calls made with each key, and every caller asks it before calling. Refreshes may use 90 % of the key's limits (45 a minute and 18,000 a day, for OJP and for formation alike); planning (a search, a re-plan) comes first and may also use the 10 % kept back. The counts are over a rolling minute and a rolling 24 hours, never laxer than the platform's day, which its pages do not define. When the budget runs short, routine refreshes are stretched first, then those within a decision window; planning is never stretched or queued behind refreshes, and only a search that would pass the key's own limit is refused, with `503` and `retry-after`, as for OJP's own `429`. On a `429` or `5xx` from the platform: exponential backoff, the last good timeline kept, and the data age left to grow.
+3. **One budget for the whole backend.** A single Durable Object counts the calls made with each key, and every caller asks it before calling. Refreshes may use 90 % of the key's limits (45 a minute and 18,000 a day, for OJP and for formation alike); planning (a search, a re-plan) comes first and may also use the 10 % kept back. The counts are over a rolling minute and a rolling 24 hours, never laxer than the platform's day, which its pages do not define. When the budget runs short, routine refreshes are stretched first, then those within a decision window; planning is never stretched or queued behind refreshes. Only when the key's own limit is reached does planning wait: a user's search is refused with `503` and `retry-after`, as #20 answers OJP's own `429` (the service is short, not the user over a limit, which is `429`), and an automatic re-plan moves to the monitor's next alarm, the trip shown with its data age meanwhile. On a `429` or `5xx` from the platform: exponential backoff, the last good timeline kept, and the data age left to grow.
 4. **Station search is not an OJP call per keystroke.** The companion asks for stops when a name has been entered, not on each character typed, and each user's searches have limits of their own (#20, which adds the search endpoints to [`api.md`](api.md)). A station list in KV can take stop search off OJP altogether later.
 5. **Situations.** For 0.1.0, the `PtSituation`s in the OJP answers are enough, and no SIRI-SX poller is built. When one is (alerts on disruptions not tied to a refresh), it is one poller for the whole backend, matching each situation to the active trips' stops and lines: the unplanned feed at most once a minute (1,440 of its 3,000 a day), the planned one twice a day. Its feed is one XML of every situation in Switzerland, of a size not documented, so it is measured against the Worker's CPU limit first (#13).
 
-A token's requests cost no OJP calls once rule 1 holds, so the per-token limit (`TOKEN_LIMIT`, [`api.md`](api.md), *Rate limits*) caps what a leaked or runaway token costs the backend's own quotas, not the key's: at 30 a minute such a token makes 43,200 requests a day, 43 % of the Workers Free plan's 100,000 requests and 100,000 rows written (#13). 12 a minute is proposed (17 %, and still 6 times the watch app's poll every 30 s); it is open for the owner, and the constant stays until then.
+A token's reads cost no OJP calls once rule 1 holds; what does (a search, a re-plan, a refresh brought forward) has the budget, and searches have per-user limits (#20). So the per-token limit (`TOKEN_LIMIT`, [`api.md`](api.md), *Rate limits*) mostly caps what a leaked or runaway token costs the backend's own quotas: the Workers Free plan's 100,000 requests and 100,000 rows written a day (#13). Each authenticated request writes its token's counter row, and a device's `lastSeenAt` once a minute, so at 30 a minute such a token makes 43,200 requests (43 %) and writes 44,640 rows (45 %) a day. 12 a minute is proposed: 17,280 requests (17 %) and 18,720 rows (19 %), still 6 times the watch app's poll every 30 s. It is open for the owner, and the constant stays until then.
 
 ## Storage and persistence
 
@@ -126,7 +126,7 @@ The backend is the source of truth for trips and profiles; every other copy is a
 | --- | --- | --- | --- | --- |
 | Backend | Durable Object per user (SQLite storage) | Profile, pace, paired devices and their token hashes, push tokens, saved trips | Until its last device is revoked | Re-pair; saved trips gone |
 | Backend | One Durable Object for pairing (SQLite storage) | Pairing codes in flight, per-address counters | Minutes: a code's life, then the claim window | Pairings in flight start over |
-| Backend | Durable Object per active trip | Timeline, last OJP response hash, alert state | Planned arrival plus a grace period, then deleted | Monitoring stops; watch keeps its cache |
+| Backend | Durable Object per active trip | Timeline, the OJP `Trip` that a refresh sends back, last OJP response hash, alert state | Planned arrival plus a grace period, then deleted | Monitoring stops; watch keeps its cache |
 | Backend | One Durable Object for the open data budget (SQLite storage) | The calls made with each key over the last minute and 24 hours | Rolling: older counts are dropped | Counting starts over; the platform's own limits still hold |
 | Backend | KV | Station names and coordinates, formation cache | Refreshed at each timetable change | Rebuilt from open data |
 | Companion | Local database, encrypted | Saved and recurring trips, ticket QR payloads, settings | Until the user deletes them | Restore trips from the backend; tickets re-imported |
