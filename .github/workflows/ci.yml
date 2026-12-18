@@ -1,0 +1,371 @@
+# CI (#19): every tier that exists, built and tested on every push to main or a dev-* release branch
+# and on every pull request (docs/development.md, In CI). One job per check, so a red names what
+# failed:
+#
+#   changes                whether a pull request changes more than documentation
+#   contract               the trip timeline's fixtures against its schema (tools/check-contract.mjs)
+#   version                the one version in every tier (tools/check-version.sh), and its tests
+#   backend                npm ci, lint, build, test; a matrix over the npm tiers
+#   watch-app              make check-help, make build for every product, make export
+#   watch-app tests (...)  make test, one job per product, in the simulator under a virtual display
+#
+# A pull request that changes documentation only (docs/ and the top-level *.md) runs contract and
+# version, not the tiers' builds and tests: its code is the base's, which the push that moved the
+# base built and tested (playbook, reference/ci.md, Keep a run short). The contract job still runs,
+# since it reads docs/trip-timeline.md. A push to main or dev-* always runs everything.
+#
+# A later tier joins with its scaffold, in its own pull request: the web app (#18) by adding web to the
+# npm tiers' matrix, the same four commands in web/; the watch face by a copy of the watch-app jobs
+# for watch/face; Android by a job of its own on the runner. Nothing here needs a secret: no API key,
+# no Cloudflare account, no developer key, so nothing is deployed and nothing is signed for real.
+#
+# The watch jobs run in a container, because the device definitions monkeyc compiles against are
+# not in the public SDK download: the SDK manager fetches them behind a Garmin sign-in, so they
+# arrive in an image. The image is the owner's, ghcr.io/wkusnierczyk/connectiq-tester (built from
+# the private wkusnierczyk/connectiq-tester), as the owner's faces use it; tag 9.3.1-2026-12-16-4 is
+# SDK 9.3.1 on Ubuntu 24.04 with the device definitions of 2026-12-16. A product added to
+# watch/app/manifest.xml that the image lacks fails the watch-app job, and needs a rebuilt image.
+#
+# It is a PRIVATE package. The container jobs log in to ghcr.io with the run's GITHUB_TOKEN, which
+# needs packages: read (on those jobs alone), and the package's settings grant this repository read
+# access ("Manage Actions access", https://github.com/users/wkusnierczyk/packages/container/connectiq-tester/settings),
+# or the login succeeds and the pull fails with 403. A fork's pull request is not granted that
+# access, so the watch jobs are skipped for one (their if:) and it runs the jobs on the bare runner
+# only. The if: is no security boundary: a pull_request run uses the pull request's copy of this
+# file. Outside contributions are not accepted yet (README); a first-time contributor's run waits
+# for the owner's approval (the repository's policy for runs from forks).
+#
+# Pinned by digest, with the tag trailing: a tag is mutable, and a retag would swap the build
+# environment with no diff here to show it. The watch jobs pin the same digest: bump them together.
+# The actions are pinned to commit SHAs, with the release trailing, for the same reason. The
+# Makefile never pins an SDK (it follows the SDK manager's choice locally); CI passes the image's,
+# SDK_BIN=/connectiq/bin.
+#
+# No developer key. monkeyc accepts any key, so each watch job signs with a throwaway one made for
+# the run; the real key is the store's identity for the app and stays out of GitHub. The export here
+# only proves that the bundle builds (docs/development.md, The watch tiers).
+name: CI
+
+on:
+  push:
+    branches: [main, 'dev-*']
+  pull_request:
+
+# Read the repository; nothing else. The watch jobs add packages: read, to pull the tester image.
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request supersedes a run still going: only the newest
+# commit's result counts.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Whether the tiers' jobs run: code=false only for a pull request whose every changed file is
+  # documentation, docs/ or a *.md at the top; contract/README.md counts as code, being in a tier's
+  # directory. The merge commit is diffed against the base's head, so the files are the pull
+  # request's own; --no-renames, so a file moved into docs/ lists its old path too. An empty or
+  # failed diff counts as code, so a mistake runs too much, never too little. Not paths-ignore, which would stop the whole workflow, the checks that must run too.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Tell code from documentation
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          code=true
+          if [ "$EVENT" = pull_request ] && files=$(git diff --no-renames --name-only "$BASE" HEAD) && [ -n "$files" ]; then
+            echo "Changed files:"
+            echo "$files"
+            # The files that are not documentation; none, and the tiers' jobs are skipped.
+            others=$(printf '%s\n' "$files" | grep -vE '^(docs/.*|[^/]*\.md)$' || true)
+            [ -n "$others" ] || code=false
+          fi
+          echo "Code changed: $code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+  contract:
+    name: contract
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The Node.js version of .nvmrc, as the npm tiers use; npm's cache keyed on tools/'s lockfile.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: tools/package-lock.json
+
+      # Every fixture against contract/timeline.schema.json and the rules a schema cannot say, the
+      # sample in docs/trip-timeline.md against transfer.json, and the broken timelines refused
+      # (contract/README.md, Checking). Exits 1 on any failure.
+      - name: Check the trip timeline contract
+        working-directory: tools
+        run: |
+          npm ci
+          npm run check-contract
+
+  version:
+    name: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The tests first: a check whose refusals no longer refuse would pass the repository too.
+      # POSIX sh and python3, both on the runner, as on macOS.
+      - name: Test the version check
+        run: tools/test-check-version.sh
+
+      - name: Check the one version
+        run: tools/check-version.sh
+
+  # The npm tiers, one job each: backend now, web with its scaffold (#18), which adds it to the matrix.
+  # Their four commands are the same (docs/development.md, The npm tiers). The backend's tests run in
+  # a local Workers runtime on sample data and need no API key and no Cloudflare account; build
+  # bundles with wrangler deploy --dry-run, which deploys nothing. Wrangler's banner and its usage
+  # metrics are off, so its output is the build's and nothing is sent.
+  npm:
+    name: ${{ matrix.tier }}
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      # Every tier's result, even after one fails.
+      fail-fast: false
+      matrix:
+        tier: [backend]
+    defaults:
+      run:
+        working-directory: ${{ matrix.tier }}
+    env:
+      WRANGLER_HIDE_BANNER: 'true'
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: ${{ matrix.tier }}/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build
+        run: npm run build
+
+      - name: Test
+        run: npm test
+
+  # The watch app's products, read from watch/app/manifest.xml when the run starts, so that the
+  # manifest stays the one list of them: the build job builds each, and the tests run once per
+  # product. On the runner, in seconds, so the test jobs need not wait for the builds.
+  watch-app-products:
+    name: watch-app products
+    needs: changes
+    # Skipped for documentation alone (top), and for a fork's pull request, which cannot pull the
+    # private image (top); the two watch jobs need this one, so they are skipped with it.
+    if: >-
+      needs.changes.outputs.code == 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    outputs:
+      products: ${{ steps.products.outputs.products }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      # An empty list fails here rather than giving the jobs that follow nothing to do and a pass.
+      - name: Read the products from the manifest
+        id: products
+        run: |
+          products=$(python3 - watch/app/manifest.xml <<'PY'
+          import json, sys
+          import xml.etree.ElementTree as ET
+          ns = "{http://www.garmin.com/xml/connectiq}"
+          ids = [p.get("id") for p in ET.parse(sys.argv[1]).iter(ns + "product")]
+          if not ids or not all(ids):
+              sys.exit("no products in " + sys.argv[1])
+          print(json.dumps(ids))
+          PY
+          )
+          echo "Products: $products"
+          echo "products=$products" >> "$GITHUB_OUTPUT"
+
+  watch-app:
+    name: watch-app
+    needs: watch-app-products
+    # Skipped with the products job (above); the fork guard said again, for the reader.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # A job's permissions replace the workflow's, so contents: read is repeated.
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ghcr.io/wkusnierczyk/connectiq-tester@sha256:e9f244bedec9b27c8048504e8ed8322b6e76bbbc9d2cf971b226d21657998816  # 9.3.1-2026-12-16-4
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: watch/app
+    steps:
+      # The image carries every tool the job needs, so nothing is installed: an install on every run
+      # costs time and fails with the Ubuntu mirror (playbook, reference/ci.md, Keep a run short).
+      # The tools are named and checked instead, so a slimmer image fails here, saying which. make,
+      # because make is how the build is spelled everywhere else (calling monkeyc here would be a
+      # second copy of its flags); git, so checkout clones rather than downloads a tarball, and the
+      # build stamp has a commit; python3 for make help and check-help; openssl for the key.
+      - name: Check the image's tools
+        working-directory: .
+        run: |
+          for tool in make git python3 openssl; do
+            command -v "$tool" >/dev/null || { echo "::error::$tool is missing from the tester image"; exit 1; }
+          done
+
+      # No lfs: the repository has no LFS objects. No token left in .git/config: nothing here
+      # pushes, and the build stamp reads only the local history. The same on every checkout.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A throwaway key, generated per run, never stored (top).
+      - name: Generate a throwaway signing key
+        working-directory: .
+        run: |
+          openssl genrsa -out /tmp/ci_key.pem 4096
+          openssl pkcs8 -topk8 -inform PEM -outform DER \
+            -in /tmp/ci_key.pem -out /tmp/ci_key -nocrypt
+
+      # Every target and variable has help, and make help works.
+      - name: Check the help
+        run: |
+          make check-help
+          make help SDK_BIN=/connectiq/bin
+
+      # HOME, because the image keeps the device definitions in /root/.Garmin/ConnectIQ/Devices and
+      # a container job runs with HOME=/github/home: monkeyc finds them by expanding ~.
+      #
+      # Every product, one after another: monkeyc has no parallel build, and several at once in one
+      # directory have failed at random (playbook, reference/ci.md). The list comes from the products
+      # job, already checked non-empty; every build runs even after one fails, so a run reports all
+      # the damage (a make in an if condition is exempt from -e).
+      - name: Build every product
+        env:
+          HOME: /root
+          PRODUCTS: ${{ join(fromJSON(needs.watch-app-products.outputs.products), ' ') }}
+        run: |
+          test -n "$PRODUCTS" || { echo "::error::no products"; exit 1; }
+          status=0
+          for device in $PRODUCTS; do
+            echo "::group::$device"
+            rm -f Jazda.prg
+            if make build DEVICE="$device" SDK_BIN=/connectiq/bin DEV_KEY=/tmp/ci_key; then
+              ls -l Jazda.prg
+            else
+              echo "::error::build failed for $device"
+              status=1
+            fi
+            echo "::endgroup::"
+          done
+          exit $status
+
+      # The store bundle, every product in the manifest (monkeyc -e), signed with the throwaway key:
+      # a proof that it builds, never uploaded. The build stamp is removed first and checked after,
+      # since the builds above leave one behind: an export that had stopped writing its own would
+      # otherwise pass on theirs. The commit must carry no -dirty: nothing before the export may
+      # change a tracked file or leave one git does not ignore.
+      - name: Export the store bundle
+        env:
+          HOME: /root
+        run: |
+          rm -rf resources-stamp
+          make export SDK_BIN=/connectiq/bin DEV_KEY=/tmp/ci_key
+          ls -l export/*.iq
+          version=$(cat ../../VERSION)
+          if ! grep -qF "<string id=\"AppVersion\">$version</string>" resources-stamp/strings/stamp.xml ||
+             ! grep -qE '<string id="AppCommit">[0-9a-f]{7}</string>' resources-stamp/strings/stamp.xml; then
+            echo "::error::make export did not stamp version $version and a clean commit"
+            cat resources-stamp/strings/stamp.xml
+            exit 1
+          fi
+
+  # The unit tests, a job per product, side by side: each needs a simulator of its own (a second
+  # monkeydo session against one still held hangs), and a red here is a test failure, not a compile
+  # failure. make test copies contract/fixtures into the test build, so the whole repository is
+  # checked out. timeout-minutes, because a hung monkeydo is this job's characteristic failure.
+  watch-app-tests:
+    name: watch-app tests (${{ matrix.device }})
+    needs: watch-app-products
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        device: ${{ fromJSON(needs.watch-app-products.outputs.products) }}
+    permissions:
+      contents: read
+      packages: read
+    container:
+      # The watch-app job's digest, for its reasons; bump them together.
+      image: ghcr.io/wkusnierczyk/connectiq-tester@sha256:e9f244bedec9b27c8048504e8ed8322b6e76bbbc9d2cf971b226d21657998816  # 9.3.1-2026-12-16-4
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      # Checked, not installed, as in the build job: make, git and openssl for its reasons, and what
+      # make sim needs to tell whether a simulator runs (pgrep, from procps, and nc, from
+      # netcat-openbsd; tools/sim.sh), with xvfb-run and the xauth it calls.
+      - name: Check the image's tools
+        run: |
+          for tool in make git openssl pgrep nc xvfb-run xauth; do
+            command -v "$tool" >/dev/null || { echo "::error::$tool is missing from the tester image"; exit 1; }
+          done
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Generate a throwaway signing key
+        run: |
+          openssl genrsa -out /tmp/ci_key.pem 4096
+          openssl pkcs8 -topk8 -inform PEM -outform DER \
+            -in /tmp/ci_key.pem -out /tmp/ci_key -nocrypt
+
+      # The whole of make test under xvfb-run, since it starts the simulator (make sim), which must
+      # see the same display. make test gates on the anchored "PASSED (" line, not on monkeydo's exit
+      # status, which is 1 either way. HOME as in the build job.
+      - name: Run the unit tests
+        timeout-minutes: 15
+        working-directory: watch/app
+        env:
+          HOME: /root
+          DEVICE: ${{ matrix.device }}
+        run: xvfb-run -a make test DEVICE="$DEVICE" SDK_BIN=/connectiq/bin DEV_KEY=/tmp/ci_key
