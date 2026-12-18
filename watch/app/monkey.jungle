@@ -1,0 +1,21 @@
+# The watch app (#16). One app, one manifest. The Makefile layers one more file after this one:
+#
+#   monkeyc -f "monkey.jungle;phone.jungle" ...    make build, make run, make sideload, make export
+#   monkeyc -f "monkey.jungle;test.jungle" ...     make test
+#
+# Each of those appends to base.excludeAnnotations; nothing after them may replace the list.
+
+project.manifest = manifest.xml
+
+# Strict typing from the first line (playbook, reference/build.md).
+project.typecheck = 3
+
+# Name the source directory: the default globs every .mc under this directory, .dev/ included.
+base.sourcePath = source
+
+# The default resources, then the build's stamp (the Makefile's STAMP): AppVersion and AppCommit,
+# written by make before every build, replace the Unknown fallbacks in resources/strings. Gitignored;
+# a build outside make, with no stamp, shows the fallbacks. A resource path that is not there is
+# skipped without a word.
+base.resourcePath = resources;resources-stamp
+

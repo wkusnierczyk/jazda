@@ -1,0 +1,15 @@
+<resources>
+    <string id="AppName">Jazda</string>
+
+    <!-- The fallbacks for a build make did not stamp (monkey.jungle, base.resourcePath): every make
+         build writes resources-stamp/strings/stamp.xml, whose strings of the same ids replace these. -->
+    <string id="AppVersion">Unknown</string>
+    <string id="AppCommit">Unknown</string>
+
+    <!-- The settings, on the phone (resources/settings) and on the watch (source/SettingsMenu.mc). -->
+    <string id="SettingsTitle">Settings</string>
+    <string id="DebugTitle">Debug information</string>
+    <string id="DebugLabel">Debug info</string>
+    <string id="On">On</string>
+    <string id="Off">Off</string>
+</resources>

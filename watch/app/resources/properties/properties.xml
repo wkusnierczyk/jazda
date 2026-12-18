@@ -1,0 +1,11 @@
+<properties xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:noNamespaceSchemaLocation="http://developer.garmin.com/downloads/connect-iq/resources.xsd">
+
+    <!-- Debug information on the screen: the build's commit under the version, for telling sideloaded
+         builds apart. Off by default. Set on the phone (resources/settings) or on the watch, in the
+         menu the MENU button opens (source/SettingsMenu.mc); a sideload gets no settings from the
+         phone, so the watch's menu is the only way to set it there. The property table must declare
+         at least one property (playbook, reference/settings.md); this is a real one. -->
+    <property id="debug" type="boolean">false</property>
+
+</properties>

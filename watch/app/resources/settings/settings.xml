@@ -1,0 +1,9 @@
+<settings xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:noNamespaceSchemaLocation="http://developer.garmin.com/downloads/connect-iq/resources.xsd">
+
+    <!-- Every setting here is in the watch's menu too (source/SettingsMenu.mc), in the same order. -->
+    <setting propertyKey="@Properties.debug" title="@Strings.DebugTitle">
+        <settingConfig type="boolean"/>
+    </setting>
+
+</settings>
