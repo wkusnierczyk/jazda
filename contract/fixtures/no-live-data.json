@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "tripId": "t_a917",
+  "rev": 5,
+  "fetchedAt": 1773331020,
+  "legs": [
+    {"kind": "ride", "line": "IR 35", "dir": "Talmatt", "realtime": true,
+     "stops": [
+       {"n": "Seeburg", "pl": "3", "dep": [1773331500, 1773331500], "lat": 47.10356, "lon": 8.21477},
+       {"n": "Bergdorf", "pl": "6", "arr": [1773333060, 1773333180], "lat": 47.06412, "lon": 7.71180}
+     ]},
+    {"kind": "transfer", "at": "Bergdorf", "fromPl": "6", "toPl": "C", "marginMin": 4},
+    {"kind": "ride", "line": "Bus 512", "dir": "Alpweid", "realtime": false,
+     "stops": [
+       {"n": "Bergdorf", "pl": "C", "dep": [1773333660, 1773333660], "lat": 47.06398, "lon": 7.71131},
+       {"n": "Dorfplatz", "arr": [1773334200, 1773334200], "dep": [1773334260, 1773334260], "lat": 47.03511, "lon": 7.75820},
+       {"n": "Alpweid", "arr": [1773334920, 1773334920], "lat": 47.01944, "lon": 7.79203}
+     ]},
+    {"kind": "walk", "to": "Berghaus Alpweid", "min": 12}
+  ]
+}
