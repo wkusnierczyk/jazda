@@ -12,7 +12,9 @@ The QR content is a protobuf payload with a signature, [about 330 bytes](https:/
 
 | Watch | Display | Square usable inside the round screen | Pixels per module, approximate | Outlook |
 | --- | --- | --- | --- | --- |
+| epix 2 Pro 42mm | 390 px AMOLED | about 270 px | about 3 | The hardest of the three sizes: the one that decides |
 | epix 2 Pro 47mm | 416 px AMOLED | about 290 px | 3–4 | Plausible at full brightness |
+| epix 2 Pro 51mm | 454 px AMOLED | about 315 px | about 4 | Plausible at full brightness |
 | fenix 7X | 280 px MIP | about 200 px | 2–3 | Unlikely; reflective, low contrast |
 
 ## The hand-over rule
@@ -21,4 +23,4 @@ SBB's terms say the device must be [handed to the inspector on request](https://
 
 ## Next step
 
-Before committing: render a real ticket QR at native resolution on the epix and test it with a QR reader app at arm's length.
+Before committing: render a real ticket QR at native resolution on the smallest epix 2 Pro the ticket page ships on (the 42 mm, if all three sizes have it) and test it with a QR reader app at arm's length. Unlike the rest of the watch app, the code cannot simply scale with the screen: a scanner needs modules of a physical size.
