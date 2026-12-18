@@ -367,6 +367,9 @@ describe("the monitor's refresh", () => {
     // The monitor waits a minute after the search before its first refresh.
     expect(await alarmOf(trip.id)).toBe(at("05:44") + 30_000);
     expect((await read(watch)).refreshAt).toBe(at("05:44") / 1000);
+    // From the span's start, the alarm.
+    vi.setSystemTime(at("05:44"));
+    expect((await read(watch)).refreshAt).toBe((at("05:44") + 30_000) / 1000);
   });
 
   it("sets its next alarm even when the refresh throws", async () => {
