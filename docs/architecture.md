@@ -162,7 +162,7 @@ So the face fetches at most every 5 minutes. How often outside a trip is open fo
 | | Around trips (recommended) | All day |
 |:--|:--|:--|
 | How | Each run registers the next as a `Moment`, as below | One repeating `Duration` of 5 minutes, registered once |
-| In the monitored span, by the stored trip | At `refreshAt` plus 15 s, between `L` plus 5 and `L` plus 6 minutes: just after each refresh while the monitor refreshes every 5 minutes, then every 5 minutes; a refresh the backend stretches further delays the face by a minute at most | Every 5 minutes |
+| In the monitored span, by the stored trip | At `refreshAt` plus 15 s, between `L` plus 5 and `L` plus 6 minutes: every 5 to 6 minutes, just after a refresh where the runs fall that way (the 5-minute floor does not let them catch up when they do not); a refresh the backend stretches further delays the face by a minute at most | Every 5 minutes |
 | Outside it: no active trip, a trip whose span has not begun, a trip arrived | At `refreshAt` plus 15 s, between `L` plus 5 and `L` plus 15 minutes | Every 5 minutes |
 | No `refreshAt`, or a failure | `L` plus 5 minutes in the span, `L` plus 15 minutes outside it | Every 5 minutes |
 | Fetches a day, two direct rides of 30 minutes | About 120: 18 in each trip's 90 monitored minutes, 84 in the other 21 hours | 288 |
@@ -174,7 +174,7 @@ Around trips, a trip made active 20 minutes before its departure can thus reach 
 
 - **The service, first thing in each run**, registers the run that follows a failure (`L` plus 5 minutes in the span, 15 outside it), before it makes its request. A run the system ends mid-request (a service may be ended at any time, and after 30 s; SDK 9.3.1, *Background Services*), or a request that never answers, still leaves a next run. Once the answer comes, the service registers the computed time in its place, and then calls `Background.exit()`.
 - **The face, at its start**, registers a run when none is registered or a registered `Moment` has passed (a new install, a lost registration): at once, or at `L` plus 5 minutes if that is later.
-- **Whether a background service may call `registerForTemporalEvent`** the SDK's pages do not say, so #31 checks it first, in the simulator and on the watch. If it may not, the face falls back to a repeating `Duration`: 5 minutes during the span and 15 outside it, which the face switches at its start and in `onBackgroundData()`. `onBackgroundData()` comes at once only while the face is running, otherwise at its next start, so a switch can come late; but a repeating event never stops, so a late switch costs fetches, never all of them.
+- **Whether a background service may call `registerForTemporalEvent`** the SDK's pages do not say, so #31 checks it first, in the simulator and on the watch. If it may not, around trips cannot be built as set out here: the face's foreground could switch a repeating `Duration`, but `onBackgroundData()` comes at once only while the face is running and otherwise at its next start, so a 15-minute event could last through a trip. The face then takes the all-day cadence, one repeating `Duration` of 5 minutes, and the choice comes back to the owner with #31's finding.
 
 ### When the data counts as old
 
@@ -186,7 +186,7 @@ The data age is always shown (*Reliability and graceful degradation*). It turns 
 |:--|:--|:--|:--|
 | Watch app, from 60 to 15 minutes before the first departure: a refresh every 5 minutes, read 15 s after | Up to about 5.5 min | Up to about 10.5 min | 12 min |
 | Watch app, from 15 minutes before the first departure to the arrival: a refresh every 60 or 120 s, read 15 s after | Up to about 2.5 min | Up to about 4.5 min | 5 min |
-| Watch face, from 60 to 15 minutes before the first departure: a refresh every 5 minutes and a fetch every 5, just after it around trips, at any point all day | Up to about 5.5 min around trips, 10 all day | Up to about 10.5 min, 15 all day | 15 min |
+| Watch face, from 60 to 15 minutes before the first departure: a refresh every 5 minutes and a fetch every 5, which need not fall just after it, with either cadence | Up to about 10 min | Up to about 15 min | 15 min |
 | Watch face, from 15 minutes before the first departure to the arrival: a fetch every 5 minutes, of data up to 2 minutes old | Up to 7 min | Up to 12 min | 12 min |
 
 The face's thresholds are higher than the app's because its 5 minutes between runs, more than the backend's interval, set its age. The countdowns, times and phase keep running from the stored trip whatever its age: the age says how far to trust them.
@@ -194,7 +194,7 @@ The face's thresholds are higher than the app's because its 5 minutes between ru
 **What "offline" shows.**
 
 - **The watch app**: "Offline" beside the data age as soon as `connectionAvailable` is false, until it is true again; the age turns amber by the table.
-- **The face**: "Offline" beside the data age while the service's last request failed with `BLE_CONNECTION_UNAVAILABLE` (-104), "no BLE connection is available"; any other outcome, a failure included, means the request got past the watch, and clears it. The service records the outcome in `tripFetch` (*On the watch: small values*), written only when it changes, so a phone away all day costs one write; the face reads it in `onStorageChanged()`, never in `onUpdate()`.
+- **The face**: "Offline" beside the data age once the service's request has failed with `BLE_CONNECTION_UNAVAILABLE` (-104), "no BLE connection is available", until a request gets an HTTP status (a positive code, an error status included), which shows that it reached the backend. Other negative codes (a queue full, a request too large, a send error, a timeout) prove neither, and leave the mark as it was. The service records the last decisive outcome in `tripFetch` (*On the watch: small values*), written only when it changes, so a phone away all day costs one write; the face reads it in `onStorageChanged()`, never in `onUpdate()`.
 - **Any other failure** (the backend down, open data down, a timeout) shows only the age growing, amber in time: the user can do nothing about it but trust the times less.
 
 ## Storage and persistence
@@ -227,7 +227,7 @@ So every value the watch stores is a few hundred bytes at most, free memory is c
 | `trip.<s>.<i>` | Value `i` (from 0) of set `s`, where the set in use is `g` mod 2: one leg as the contract has it, plus `g` and `leg` (its index in `legs`). A ride's stops are split into runs, one value each, every run repeating the ride's own fields | 55 to 280 bytes for the [fixtures](../contract/fixtures/); about 510 at the most (below) |
 | `tripWrite` | Why a write did not complete: `code`, `g` (the generation it was writing), `rev`, `at`, `free`. Absent after a write that did | under 80 bytes |
 | `tripRepair` | The face's store only (#31): its request to write the trip whole, the `g` of an index it found torn (*Reading*) | a number |
-| `tripFetch` | The face's store only (#31): how the service's last request ended, `code` and `at`, written by the service only when the outcome changes; the face shows "Offline" while `code` is `BLE_CONNECTION_UNAVAILABLE` (*When the data counts as old*) | under 40 bytes |
+| `tripFetch` | The face's store only (#31): the last decisive outcome of the service's request, `code` and `at`: `BLE_CONNECTION_UNAVAILABLE`, or an HTTP status; written by the service only when it changes; the face shows "Offline" while `code` is `BLE_CONNECTION_UNAVAILABLE` (*When the data counts as old*) | under 40 bytes |
 | `tickets` | The tickets: `[slot, until, label]` each, at most four, a `label` of at most 32 characters (the Android app shortens it) | under 350 bytes |
 | `ticket.<k>` | The QR payload in ticket slot `k` (0 to 3), a `ByteArray` of at most 360 bytes; an SBB ticket's is about 330 ([`ticket-qr.md`](ticket-qr.md)) | up to 360 bytes |
 
@@ -333,7 +333,7 @@ The rule: the watch always shows something true, and says how fresh it is. Stale
 | Failure | What the user sees | Design response |
 | --- | --- | --- |
 | Tunnel, no signal, phone in flight mode | Times keep counting; a data-age marker ("live 4 min ago"), amber once two fetches in a row are missed (*When the data counts as old*) | Timeline cached on the watch; progress by time interpolation |
-| Phone disconnected from the watch | Same as above, with "Offline" beside the marker; amber past 5 min in the watch app near and on the ride, past 12 or 15 min on the face (*When the data counts as old*) | No dependency on the companion during the ride; the app sends nothing while no connection is up |
+| Phone disconnected from the watch, and no Wi-Fi | Same as above, with "Offline" beside the marker; amber past 5 min in the watch app near and on the ride, past 12 or 15 min on the face (*When the data counts as old*) | No dependency on the companion during the ride; the app sends nothing while no connection is up |
 | Operator publishes no real-time for a leg | "Timetable only" on that leg | `realtime: false` per leg |
 | Open data API down or rate-limited | Last known state, data age grows | Backend serves the last good timeline; backs off and retries |
 | Backend down | Watch keeps the cached trip; no alerts | The watch-side risk check is the fallback |
