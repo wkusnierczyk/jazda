@@ -12,7 +12,7 @@ flowchart TB
     GC["Garmin Connect app<br/>carries all watch HTTP<br/>mirrors phone alerts"]
     subgraph Watch["Watch (epix 2 Pro, fenix 7X)"]
         WA["Watch app<br/>pulls trip from backend<br/>GPS progress, all pages<br/>publishes complications"]
-        WF["Watch face<br/>own fetch every 5 min<br/>interpolates each minute"]
+        WF["Watch face<br/>own fetch, at most every 5 min<br/>interpolates each minute"]
     end
     OD <-->|"HTTPS, API key here only"| BE
     CO <-->|"trips, settings, push"| BE
@@ -39,8 +39,8 @@ Every path the product depends on is a pull over HTTPS from a tier that is awake
 | Path | Mechanism | When it runs | Caveat |
 | --- | --- | --- | --- |
 | Backend → open data | OJP 2.0 (XML), SIRI-SX (XML), REST formation | On plan; each active trip's monitor every 1, 2 or 5 min by an adaptive interval, never on a read (*Open data: limits, refresh and caching*) | Per-key rate limits |
-| Watch app → backend | `makeWebRequest`, JSON, carried by the Garmin Connect app | Every 30–60 s while open; on launch | Response size limited by watch memory, so the backend sends compact JSON only |
-| Watch face → backend | Background temporal event + `makeWebRequest` | At most every 5 min | A face can only communicate from its background process |
+| Watch app → backend | `makeWebRequest`, JSON, carried by the Garmin Connect app | Only while open: on launch, then after each of the monitor's refreshes, 30 s to 5 min apart; nothing while no connection is up (*The watch's fetches and the data's age*) | Response size limited by watch memory, so the backend sends compact JSON only |
+| Watch face → backend | Background temporal event + `makeWebRequest` | At most every 5 min: around a trip only, or all day, open for the owner (*The watch's fetches and the data's age*) | A face can only communicate from its background process |
 | Watch app → watch face | Complications: a device app publishes up to four; only watch faces subscribe; a background service can publish | On each trip update | Narrow payload (value, labels, unit); [reports](https://forums.garmin.com/developer/connect-iq/f/discussion/378515/has-something-changed-in-a-recent-ciq-regarding-passing-custom-complications-to-watch-faces) of custom complications not reaching faces |
 | Companion ↔ backend | HTTPS JSON | On edit; push token registration | None significant |
 | Backend → user | Push to the phone, mirrored to the watch by Garmin Connect | On transfer risk, cancellation, platform change | Needs the companion installed and notifications allowed |
@@ -54,7 +54,7 @@ Two decisions follow:
 
 ## Open data: limits, refresh and caching
 
-Every call to opentransportdata.swiss counts against a per-key limit, and the backend's one key per API is shared by every user. This section sizes the trip monitor's refresh against those limits and sets the rule that keeps everything else off them. How often the watch fetches from the backend, and when its data counts as old, is #60's.
+Every call to opentransportdata.swiss counts against a per-key limit, and the backend's one key per API is shared by every user. This section sizes the trip monitor's refresh against those limits and sets the rule that keeps everything else off them. How often the watch fetches from the backend, and when its data counts as old, follows from it: *The watch's fetches and the data's age*, below.
 
 ### The limits
 
@@ -118,7 +118,75 @@ For 0.1.0, one user's two trips a day cost about 83 calls for refreshes and a fe
 
 Who builds it: the monitor, with this interval and the budget, is #32's; serving reads from what the monitor stored is #22's. #20's searches are callers of the budget too.
 
-A token's reads cost no OJP calls once rule 1 holds; what does (a search, a re-plan, a refresh brought forward) has the budget, and searches have per-user limits (#20). So the per-token limit (`TOKEN_LIMIT`, [`api.md`](api.md), *Rate limits*) mostly caps what a leaked or runaway token's accepted requests cost the backend: the rows they write, of the Workers Free plan's 100,000 a day, and the work behind them (*Running on Cloudflare*). It does not cap the requests themselves: one refused with `429` still costs a Worker request and a Durable Object request, and request volume is sized in *Running on Cloudflare*, *What it costs a month*. Each accepted request writes its token's counter row, and a device's `lastSeenAt` once a minute, so at 30 a minute a token's accepted requests come to 43,200 (43 % of the 100,000 requests a day) and write 44,640 rows (45 %). 12 a minute is proposed: 17,280 requests (17 %) and 18,720 rows (19 %), still 6 times the watch app's poll every 30 s. It is open for the owner, and the constant stays until then.
+A token's reads cost no OJP calls once rule 1 holds; what does (a search, a re-plan, a refresh brought forward) has the budget, and searches have per-user limits (#20). So the per-token limit (`TOKEN_LIMIT`, [`api.md`](api.md), *Rate limits*) mostly caps what a leaked or runaway token's accepted requests cost the backend: the rows they write, of the Workers Free plan's 100,000 a day, and the work behind them (*Running on Cloudflare*). It does not cap the requests themselves: one refused with `429` still costs a Worker request and a Durable Object request, and request volume is sized in *Running on Cloudflare*, *What it costs a month*. Each accepted request writes its token's counter row, and a device's `lastSeenAt` once a minute, so at 30 a minute a token's accepted requests come to 43,200 (43 % of the 100,000 requests a day) and write 44,640 rows (45 %). 12 a minute is proposed: 17,280 requests (17 %) and 18,720 rows (19 %), still 6 times the watch app's fastest fetch, one every 30 s (*The watch's fetches and the data's age*). It is open for the owner, and the constant stays until then.
+
+## The watch's fetches and the data's age
+
+The watch app and the face each fetch the active trip for themselves (*Communication paths*), and nothing they read changes faster than the trip monitor refreshes it (*The refresh interval*): a read between two refreshes returns the same `rev` and `fetchedAt`, so a fetch timed faster than the refreshes is a request for nothing. Each tier therefore times its fetches from the monitor's schedule, and judges the data age (the clock less `fetchedAt`, [`trip-timeline.md`](trip-timeline.md)) against what its own cadence allows.
+
+A fetch is a request the Garmin Connect app carries for the watch, over Bluetooth to the phone and on from there. What one costs the watch's battery, and the phone's, is not measured: the only battery figure for a device app is a game at a 50 ms timer, about 6 % an hour on the epix Pro (Gen 2) (garmin-playbook, `reference/performance.md`, *A device app's memory and battery on the watch*). #36 measures the cadence set here.
+
+### What the watch reads
+
+The watch's read of the active trip is #22's ([`api.md`](api.md)). Beside the timeline, the watch expects from it:
+
+- **`refreshAt`**: when the monitor's next refresh is due, in Unix seconds like the timeline's times. It is the time the monitor's alarm is set for, as the budget or a backoff may have stretched it (*The caching rule*, 3). Before the monitor's start, 60 minutes before the first departure, it is that start; after the last arrival, and with no active trip, there is none.
+- **No active trip as an answer**, a `200` with no trip, not an error status: the watch may not be handed an error's body ([`api.md`](api.md), *Conventions*), and it must tell "no trip" from a failure.
+
+`makeWebRequest` hands its callback the status code and the body, never the headers (SDK 9.3.1, `Toybox.Communications`), so `refreshAt` must be in the body; for the same reason the watch never sees a `429`'s `retry-after`. It stays out of the timeline: it changes with every refresh and says nothing about the trip, so the contract and the trip the watch stores are unchanged.
+
+### The watch app
+
+The app fetches only while it is open (it has no background service), one request at a time, each timed from the answer to the one before:
+
+| After | The next fetch |
+|:--|:--|
+| The launch | At once |
+| An answer with `refreshAt` | At `refreshAt` plus 15 s, the time a refresh takes to land (an OJP call gives up after 10 s, *Durable Objects*), but no sooner than 30 s and no later than 5 minutes after the answer |
+| An answer without one: no active trip, or the trip has arrived | 5 minutes after it |
+| A failure: a negative code, a `5xx`, a `429` | 30 s after it, then 60 s, 120 s and 240 s after each further failure in a row, then every 5 minutes until an answer comes. A `429` starts at 60 s |
+| A `401` | None: the token is no longer valid, and the app pairs again ([`api.md`](api.md), *Pairing*) |
+
+**No connection, no request.** Before each fetch the app reads `System.getDeviceSettings().connectionAvailable` (API level 3.0.0), which says whether any link to the phone is up. While it is false the app sends nothing, reads it again every 30 s, which costs no request, and sends the fetch that is due as soon as it is true. `makeWebRequest` would answer `BLE_CONNECTION_UNAVAILABLE` (-104) anyway; not asking saves the attempt.
+
+A fetch that comes before the refresh has landed gets the same `fetchedAt` and a `refreshAt` already past, so the 30 s floor times the next one. With the app open from 15 minutes before a direct ride of 30 minutes to its arrival, it fetches about once a refresh, about 33 times (*The refresh interval*) and a few more where it came too early, against 90 at a fixed 30 s. It never fetches more than twice a minute. Once the trip has arrived the monitor stops and `refreshAt` with it, so the app falls back to every 5 minutes for as long as it stays open, which shows the next trip once one is made active. Closing the app stops its fetches.
+
+### The watch face
+
+The face fetches only from its background service, woken by a temporal event: one registered at a time, a `Moment` (once) or a `Duration` (repeated), never sooner than 5 minutes after the last one, and a `Moment` earlier than that throws `InvalidBackgroundTimeException` (SDK 9.3.1, `Toybox.Background`). A 2-hour event ran on the dot all night on an epix Pro (Gen 2) (garmin-playbook, `reference/storage.md`, *The background service*). A run makes one request and exits: two in one run lowered how large an answer the service could take (#11).
+
+So the face fetches at most every 5 minutes. How often outside a trip is open for the owner ([`decisions.md`](decisions.md)):
+
+| | Around trips (recommended) | All day |
+|:--|:--|:--|
+| How | Each run registers the next as a `Moment`, as below | One repeating `Duration` of 5 minutes, registered once |
+| From the monitor's start (60 minutes before the first departure) to the arrival | At `refreshAt` plus 15 s, but no sooner than 5 minutes after this run: just after each refresh while the monitor refreshes every 5 minutes, then every 5 minutes | Every 5 minutes |
+| At other times: no active trip, a trip whose monitor has not started, a trip arrived | At `refreshAt` plus 15 s, but no later than 15 minutes after this run | Every 5 minutes |
+| After a failure | 5 minutes after this run within the monitored span, as the stored trip has it; 15 minutes otherwise | Every 5 minutes |
+| Fetches a day, two direct rides of 30 minutes | About 120: 18 in each trip's 90 monitored minutes, 84 in the other 21 hours | 288 |
+| A trip made active, or changed, outside its monitored span reaches the face | Up to 15 minutes later | Up to 5 minutes later |
+
+Around trips, a trip made active 20 minutes before its departure can thus reach the face up to 15 minutes later, its leave-in countdown with it; the watch app shows it as soon as it is opened. The 15 minutes is the knob: 30 makes about 78 fetches a day, 60 about 57, each with that much more delay. Fetching less between the watch's sleep and wake times would save some 30 more; it is not proposed.
+
+**Who registers.** Around trips, the service registers its own next run before it calls `Background.exit()`, taking "5 minutes after this run" from `Background.getLastTemporalEventTime()`, the time this run was triggered. The SDK's pages do not say whether a background service may call `registerForTemporalEvent`, so #31 checks it first, in the simulator and on the watch. If it may not, the service passes the next time to the face in `Background.exit()`, and the face registers it in `onBackgroundData()`. Either way the face, at its start, registers a run when none is registered or a registered `Moment` has passed (a new install, a lost registration): at once, or 5 minutes after the last run if that is later.
+
+### When the data counts as old
+
+The data age is always shown (*Reliability and graceful degradation*). It turns amber only in the monitored span, from 60 minutes before the first departure to the last arrival (the watch takes both from the stored trip's expected times), when the trip is expected to be live; and only once the age has passed what one missed fetch can leave on that tier, so that amber means at least two in a row were missed. One missed is routine (a tunnel, a phone a moment out of range); two are worth a look. Before the span the trip stands as it was planned or last refreshed, and its age is shown plain, never amber.
+
+| Tier and span | Age in normal use | One fetch missed leaves | Amber past |
+|:--|:--|:--|:--|
+| Watch app, from 15 minutes before the first departure to the arrival: a refresh every 60 or 120 s, read 15 s after | Up to about 2.5 min | Up to about 4.5 min | 5 min |
+| Watch app, from the monitor's start to 15 minutes before the first departure: a refresh every 5 minutes | Up to about 5.5 min | Up to about 10.5 min | 12 min |
+| Watch face, from the monitor's start to the arrival: a fetch every 5 minutes, of data up to 2 minutes old | Up to 7 min | Up to 12 min | 12 min |
+
+The face has one threshold, since its 5 minutes between runs, more than the backend's interval, sets its age. The countdowns, times and phase keep running from the stored trip whatever its age: the age says how far to trust them.
+
+**What "phone away" shows.**
+
+- **The watch app**: "No phone" beside the data age as soon as `connectionAvailable` is false, until it is true again; the age turns amber by the table.
+- **The face**: "No phone" beside the data age once a run's request has failed with `BLE_CONNECTION_UNAVAILABLE` (-104), until a run's request succeeds. The service records the outcome in `tripFetch` (*On the watch: small values*), written only when it changes, so a phone away all day costs one write; the face reads it in `onStorageChanged()`, never in `onUpdate()`.
+- **Any other failure** (the backend down, open data down, a timeout) shows only the age growing, amber in time: the user can do nothing about it but trust the times less.
 
 ## Storage and persistence
 
@@ -142,7 +210,7 @@ The watch never stores location history. GPS fixes are used for progress and the
 
 `Application.Storage` does not take a large value safely. On an epix Pro (Gen 2) 47 mm with Connect IQ 6.0.4, one `Storage.setValue()` of a 5,000-byte value ended the app with an Out Of Memory error, which no `catch` stops, with about 26 KB free; a 372-byte value was fine. The documented limit of 32 KB a value is not the one that bites. A call costs about 18 ms a `setValue` and 14 ms a `getValue`, whatever the size, so reads and writes are budgeted by count. (Measured with Heartrate Time, [#15 there](https://github.com/wkusnierczyk/garmin-heartrate-time/issues/15); recorded in the owner's garmin-playbook, `reference/storage.md`.)
 
-So every value the watch stores is a few hundred bytes at most, free memory is checked before every write, and a trip switches from one revision to the next whole. The watch app's trip and ticket keys (the pairing token, #24, is one small value besides); the face's own store (#31) has the same trip keys, and `tripRepair`. In 0.1.0 the watch stores only the active trip; a next trip, when the app keeps one, has the same scheme under its own index, `next`.
+So every value the watch stores is a few hundred bytes at most, free memory is checked before every write, and a trip switches from one revision to the next whole. The watch app's trip and ticket keys (the pairing token, #24, is one small value besides); the face's own store (#31) has the same trip keys, and `tripRepair` and `tripFetch`. In 0.1.0 the watch stores only the active trip; a next trip, when the app keeps one, has the same scheme under its own index, `next`.
 
 | Key | Value | Size |
 |:--|:--|:--|
@@ -150,6 +218,7 @@ So every value the watch stores is a few hundred bytes at most, free memory is c
 | `trip.<s>.<i>` | Value `i` (from 0) of set `s`, where the set in use is `g` mod 2: one leg as the contract has it, plus `g` and `leg` (its index in `legs`). A ride's stops are split into runs, one value each, every run repeating the ride's own fields | 55 to 280 bytes for the [fixtures](../contract/fixtures/); about 510 at the most (below) |
 | `tripWrite` | Why a write did not complete: `code`, `g` (the generation it was writing), `rev`, `at`, `free`. Absent after a write that did | under 80 bytes |
 | `tripRepair` | The face's store only (#31): its request to write the trip whole, the `g` of an index it found torn (*Reading*) | a number |
+| `tripFetch` | The face's store only (#31): how the service's last request ended, `code` and `at`, written by the service only when the outcome changes; the face shows "No phone" while `code` is `BLE_CONNECTION_UNAVAILABLE` (*When the data counts as old*) | under 40 bytes |
 | `tickets` | The tickets: `[slot, until, label]` each, at most four, a `label` of at most 32 characters (the Android app shortens it) | under 350 bytes |
 | `ticket.<k>` | The QR payload in ticket slot `k` (0 to 3), a `ByteArray` of at most 360 bytes; an SBB ticket's is about 330 ([`ticket-qr.md`](ticket-qr.md)) | up to 360 bytes |
 
@@ -225,7 +294,7 @@ What the face shows:
 - **A leave-in of 0 or less** (so never "Leave in 0 min"), **or no walk first** (or a `min` of 0): the departure itself (platform, time, delay, minutes to it).
 - **A Disrupted trip** ([`trip-timeline.md`](trip-timeline.md), *Phase*): no leave-in at all, whatever disrupts it, a later transfer predicted missed included. The trip as planned no longer holds, and the Disrupted state says what now ([`vision.md`](vision.md)).
 
-The countdown is only as fresh as the timeline: the face's data age, with its stale threshold (#60), applies to it as to every time it shows.
+The countdown is only as fresh as the timeline: the face's data age, amber past 12 minutes (*When the data counts as old*), applies to it as to every time it shows.
 
 Why only the planned walk on the face: a countdown that jumps between two methods, as some other app's GPS happens to have run or not, would be harder to read than one that is always the planned walk. The backend could send the leave time instead, but the face derives it from two fields it already has, and a countdown from where the user is would need the watch's position sent to the backend, against the data minimisation of *Security and privacy*.
 
@@ -254,8 +323,8 @@ The rule: the watch always shows something true, and says how fresh it is. Stale
 
 | Failure | What the user sees | Design response |
 | --- | --- | --- |
-| Tunnel, no signal, phone in flight mode | Times keep counting; a data-age marker ("live 4 min ago") | Timeline cached on the watch; progress by time interpolation |
-| Phone disconnected from the watch | Same as above, marker turns amber after 5 min | No dependency on the companion during the ride |
+| Tunnel, no signal, phone in flight mode | Times keep counting; a data-age marker ("live 4 min ago"), amber once two fetches in a row are missed (*When the data counts as old*) | Timeline cached on the watch; progress by time interpolation |
+| Phone disconnected from the watch | Same as above, with "No phone" beside the marker; amber past 5 min in the watch app near and on the ride, past 12 min on the face | No dependency on the companion during the ride; the app sends nothing while no connection is up |
 | Operator publishes no real-time for a leg | "Timetable only" on that leg | `realtime: false` per leg |
 | Open data API down or rate-limited | Last known state, data age grows | Backend serves the last good timeline; backs off and retries |
 | Backend down | Watch keeps the cached trip; no alerts | The watch-side risk check is the fallback |
@@ -364,27 +433,27 @@ A Durable Object can be created in a jurisdiction, from a subnamespace: `env.USE
 
 ### What it costs a month
 
-Per user a day, with the design as it stands:
+Per user a day, with the watch's fetches of *The watch's fetches and the data's age*:
 
 - two direct trips of 30 minutes, refreshed at the adaptive interval: about 83 refreshes (*The refresh interval*), each an alarm and a call to the budget;
-- the watch app open for 45 minutes around each trip (the 15 before its departure and the 30 of the ride), fetching every 30 s: 180 requests;
-- the face, every 5 minutes all day: 288 requests;
+- the watch app open for 45 minutes around each trip (the 15 before its departure and the 30 of the ride), fetching after each refresh: about 35 requests a trip, 70 a day;
+- the face, around trips (recommended): about 120 requests; or all day: 288;
 - the web app: about 20 requests.
 
-That is about 490 Worker requests a day, of which the face makes 288. A month is 30 days below.
+That is about 210 Worker requests a day with the face around trips, 378 with it all day. A month is 30 days below.
 
-| | One user | 1,000 users |
-|:--|--:|--:|
-| Worker requests | about 14,700 | about 14.7 million |
-| Durable Object requests: two a Worker request (the `User` that authorises it, the object it reads), two a refresh (the alarm, the budget) | about 34,000 | about 34 million |
-| Rows written: a token counter a request, a `lastSeenAt` at most once a minute, and a timeline, an alarm and a budget count a refresh | about 34,000 | about 34 million |
-| Durable Object duration: about 1 s a refresh waiting on OJP, about 50 ms a read | about 510 GB-s (17 a day) | about 510,000 GB-s |
-| Worker CPU, at about 1.5 ms a request (not measured) | about 22,000 ms | about 22 million ms |
-| **Workers Free** | **$0**: about 1.2 % of the tightest daily limit | **Not possible**: about 490,000 Worker requests a day against 100,000 |
-| **Workers Paid** | **$5**, the minimum | **about $13**: $5, Worker requests $1.40, Durable Object requests $5.00, duration $1.40; CPU, rows read and written, and storage within what is included |
+| | One user, face around trips | One user, face all day | 1,000 users, face around trips | 1,000 users, face all day |
+|:--|--:|--:|--:|--:|
+| Worker requests | about 6,300 | about 11,300 | about 6.3 million | about 11.3 million |
+| Durable Object requests: two a Worker request (the `User` that authorises it, the object it reads), two a refresh (the alarm, the budget) | about 17,600 | about 27,700 | about 17.6 million | about 27.7 million |
+| Rows written: a token counter a request, a `lastSeenAt` at most once a minute, and a timeline, an alarm and a budget count a refresh | about 20,000 | about 30,000 | about 20 million | about 30 million |
+| Durable Object duration: about 1 s a refresh waiting on OJP, about 50 ms a read of each of two objects | about 390 GB-s (13 a day) | about 450 GB-s (15 a day) | about 390,000 GB-s | about 450,000 GB-s |
+| Worker CPU, at about 1.5 ms a request (not measured) | about 9,500 ms | about 17,000 ms | about 9.5 million ms | about 17 million ms |
+| **Workers Free** | **$0**: about 0.7 % of the tightest daily limit, the rows written | **$0**: about 1 % | **Not possible**: about 210,000 Worker requests a day against 100,000 | **Not possible**: about 378,000 against 100,000 |
+| **Workers Paid** | **$5**, the minimum | **$5** | **about $7.50**: $5, Durable Object requests $2.50; the rest within what is included | **about $10**: $5, Worker requests $0.40, Durable Object requests $4.00, duration $0.70; CPU, rows read and written, and storage within what is included |
 
-- **The face's polling** is the largest share: polling only around trips (from the monitor's start, 60 minutes before the first departure, to the arrival) cuts its 288 requests to about 36, and the day's 490 to about 240. At 1,000 users the Worker requests then fall within the 10 million included, and Paid comes to about $8. How often the face fetches is #60's, and the choice is open for the owner ([`decisions.md`](decisions.md)).
-- **Duration is the uncertain line.** If objects did not hibernate (a timer left set, say), each request would hold its object for 70 to 140 s, about 100 s on average: the `User` object for each of the face's polls, and it and the monitor throughout a trip, about 5,000 GB-s a user a day; up to about 9,000 if each read held a second object too. One user would still fit Free's 13,000 a day and Paid's included 400,000 a month, but 1,000 users would cost about $2,000 to $3,400 a month. Measured with one user first (*CPU against the OJP answers*, item 3).
+- **The face's fetches** are the largest share, and how often it fetches outside a trip is open for the owner ([`decisions.md`](decisions.md)). In dollars the choice is small, about $2.50 a month at 1,000 users. It matters more to the Free plan, whose rows written carry about 150 users with the face around trips and about 100 with it all day, against the free OJP key's 130 (*The refresh interval*); and to the watch's and the phone's batteries, 288 requests a day against about 120, which #36 measures.
+- **Duration is the uncertain line.** If objects did not hibernate (a timer left set, say), each request would hold its object for 70 to 140 s, about 100 s on average: the `User` object for each of the face's fetches, and it and the monitor throughout a trip. With the face fetching all day, that is about 5,000 GB-s a user a day, up to about 9,000 if each read held a second object too; around trips, about 2,900 to 4,400. One user would still fit Free's 13,000 a day and Paid's included 400,000 a month, but 1,000 users would cost about $2,000 to $3,400 a month with the face all day, about $1,100 to $1,600 around trips. Measured with one user first (*CPU against the OJP answers*, item 3).
 - **For 1,000 users, Cloudflare is not the cost**: the open data is. The free OJP key carries about 130 users at the adaptive interval (*The refresh interval*).
 
 ### The plan
@@ -427,6 +496,7 @@ The system's secrets are the backend's: the open data API keys and the push cred
 - [Connect IQ SDK 8.1.0 announcement](https://forums.garmin.com/developer/connect-iq/b/news-announcements/posts/connect-iq-sdk-8-1-0-now-available)
 - [Garmin forum: background phone messages on real devices](https://forums.garmin.com/developer/connect-iq/f/discussion/433940/does-background-registerforphoneappmessageevent-actually-wake-a-watch-app-on-real-devices-fr265-ciq-5-2)
 - [Toybox.Application.Storage API reference](https://developer.garmin.com/connect-iq/api-docs/Toybox/Application/Storage.html)
+- [Toybox.Background API reference](https://developer.garmin.com/connect-iq/api-docs/Toybox/Background.html) (temporal events: one at a time, 5 minutes apart, a `Moment` or a `Duration`), [Toybox.Communications](https://developer.garmin.com/connect-iq/api-docs/Toybox/Communications.html) (`makeWebRequest`'s callback gets the code and the body; `BLE_CONNECTION_UNAVAILABLE`) and [Toybox.System.DeviceSettings](https://developer.garmin.com/connect-iq/api-docs/Toybox/System/DeviceSettings.html) (`connectionAvailable`), SDK 9.3.1
 - [Heartrate Time #15](https://github.com/wkusnierczyk/garmin-heartrate-time/issues/15), where the limits of *On the watch: small values* were measured on an epix Pro (Gen 2) 47 mm; recorded in the owner's garmin-playbook (`reference/storage.md`, `reference/performance.md`)
 - [Toybox.Position API reference](https://developer.garmin.com/connect-iq/api-docs/Toybox/Position.html) and [Manifest and Permissions](https://developer.garmin.com/connect-iq/core-topics/manifest-and-permissions/), on who may start the GPS and what a fix's `when` and `accuracy` say (SDK 9.3.1)
 - [Garmin forum: watch face communication only from background](https://forums.garmin.com/developer/connect-iq/f/discussion/6150/check-for-companionapp-from-watchface)
