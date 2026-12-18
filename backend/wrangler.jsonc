@@ -8,5 +8,15 @@
   "compatibility_date": "2026-12-01",
   "observability": { "enabled": true },
   // No usage telemetry from local runs and CI.
-  "send_metrics": false
+  "send_metrics": false,
+  // Durable Objects with SQLite storage (docs/api.md, *Storage*): one `User`
+  // per set of devices paired together, holding the devices and their token
+  // hashes; one `Pairings` for the pairing codes in flight.
+  "durable_objects": {
+    "bindings": [
+      { "name": "USERS", "class_name": "User" },
+      { "name": "PAIRINGS", "class_name": "Pairings" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["User", "Pairings"] }]
 }

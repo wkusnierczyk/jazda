@@ -90,7 +90,7 @@ Each command runs from the tier's directory.
   - TypeScript in strict mode, type-checked by `build`. The Worker's and the runtime's types are generated into `worker-configuration.d.ts` by `npm run types` (`wrangler types`); the file is not committed, and `build` and `lint` generate it first.
   - ESLint with `typescript-eslint`'s strict type-checked rules for `lint`. TypeScript stays on 6.0 until `typescript-eslint` supports 7.
 - **The contract fixtures in the backend's tests** are read when the tests are bundled (`backend/test/fixtures.ts`), since the Workers runtime has no file system. For now their test checks that there are some and that each one is a JSON object; the comparison with the backend's output comes with #20.
-- **`backend/wrangler.jsonc` holds no account id, route or secret**: those are #15's, and `npm run deploy` stays the owner's local command. The one route so far is `GET /api/health`, which answers with the status and the version and nothing else.
+- **`backend/wrangler.jsonc` holds no account id, route or secret**: those are #15's, and `npm run deploy` stays the owner's local command. `GET /api/health` answers with the status and the version and nothing else; the other endpoints are in [`api.md`](api.md). The Durable Objects (`User`, `Pairings`) are declared in `wrangler.jsonc` with their SQLite migrations; the local runtime and the tests run them without an account.
 - **The web app** talks only to the backend; its framework is #18's choice.
 
 ### In CI
