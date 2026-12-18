@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { reset } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OJP_ENDPOINT, STOP_SEARCH_LIMIT, TOKEN_LIMIT, TRIP_SEARCH_LIMIT } from "../src/config";
+import { decodeRef } from "../src/connection";
 import { searchTrips } from "../src/search";
 import type { Leg, Timeline } from "../src/timeline";
 import { at, readXml, textAt } from "../src/xml";
@@ -130,16 +131,17 @@ describe("POST /api/trips/search", () => {
     const ref: unknown = JSON.parse(
       atob(connections[0]?.ref.replace(/-/g, "+").replace(/_/g, "/") ?? ""),
     );
+    // The search's stops, its first departure (no walk before it), and a key of its rides.
     expect(ref).toEqual({
       v: 1,
       from: "sample:3101",
       to: "sample:3103",
-      dep: 1773331500,
-      rides: [
-        ["2026-03-12", "sample:journey:IR35:2370", "sample:3101:3", "sample:1103:6"],
-        ["2026-03-12", "sample:journey:B512:41", "sample:1103:C", "sample:3103:1"],
-      ],
+      at: 1773331500,
+      key: expect.stringMatching(/^[0-9a-f]{32}$/) as unknown,
     });
+    expect(decodeRef(connections[0]?.ref ?? "")).not.toBeNull();
+    // Each connection has its own key.
+    expect(connections[1]?.ref).not.toBe(connections[0]?.ref);
   });
 
   it("leaves history out: no heldPct from a search", async () => {

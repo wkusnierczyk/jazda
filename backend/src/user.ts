@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { LAST_SEEN_RESOLUTION_MS, type Limit, TOKEN_LIMIT } from "./config";
+import { LAST_SEEN_RESOLUTION_MS, type Limit, MAX_TRIPS, TOKEN_LIMIT } from "./config";
 import type { Device, DeviceKind } from "./devices";
 import { hit, peek, RATE_LIMITS_SCHEMA } from "./limiter";
 
@@ -12,6 +12,9 @@ import { hit, peek, RATE_LIMITS_SCHEMA } from "./limiter";
  * The tables are created with the first device, never on a lookup or a
  * claim, so a token naming a user that does not exist leaves nothing behind,
  * and a deleted user cannot come back.
+ *
+ * The user's trips are listed here, with which one is active; each trip's
+ * timeline and its monitor are a `Trip` object of their own (trip.ts).
  */
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS devices (
@@ -39,6 +42,74 @@ const SCHEMA = [
   )`,
   RATE_LIMITS_SCHEMA,
 ];
+
+/**
+ * The trips stored for the user, at most `MAX_TRIPS`, and at most one of them
+ * active. Its own statement, run on every object that has devices, so an
+ * object created before trips existed gains the table.
+ */
+const TRIPS_SCHEMA = `CREATE TABLE IF NOT EXISTS trips (
+  id TEXT PRIMARY KEY,
+  from_name TEXT NOT NULL,
+  to_name TEXT NOT NULL,
+  departs_at INTEGER NOT NULL,
+  arrives_at INTEGER NOT NULL,
+  keep_until INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  active INTEGER NOT NULL
+)`;
+
+interface TripRow extends Record<string, SqlStorageValue> {
+  id: string;
+  from_name: string;
+  to_name: string;
+  departs_at: number;
+  arrives_at: number;
+  active: number;
+}
+
+/** A stored trip as the API lists it: where it goes and when, planned; times are ISO 8601. */
+export interface TripSummary {
+  id: string;
+  from: string;
+  to: string;
+  departsAt: string;
+  arrivesAt: string;
+  active: boolean;
+}
+
+/** A trip as it is first listed. Times in Unix seconds, as the timeline has them. */
+export interface NewTrip {
+  id: string;
+  from: string;
+  to: string;
+  departsAt: number;
+  arrivesAt: number;
+  /** When the listing may be dropped even if the trip's own object has not said it ended, ms. */
+  keepUntil: number;
+}
+
+function toSummary(row: TripRow): TripSummary {
+  return {
+    id: row.id,
+    from: row.from_name,
+    to: row.to_name,
+    departsAt: new Date(row.departs_at * 1000).toISOString(),
+    arrivesAt: new Date(row.arrives_at * 1000).toISOString(),
+    active: row.active === 1,
+  };
+}
+
+const TRIP_COLUMNS = "id, from_name, to_name, departs_at, arrives_at, active";
+
+export type AddTrip =
+  | { status: "added"; trip: TripSummary; previousActive: string | null }
+  | { status: "full" }
+  | { status: "gone" };
+
+export type ActivateTrip =
+  | { status: "ok"; trip: TripSummary | null; previousActive: string | null }
+  | { status: "not-found" };
 
 interface DeviceRow extends Record<string, SqlStorageValue> {
   id: string;
@@ -87,7 +158,7 @@ export interface UserLimit {
 }
 
 export type Authorization =
-  | { status: "ok"; device: Device }
+  | { status: "ok"; device: Device; activeTripId: string | null }
   | { status: "unauthorized" }
   | { status: "rate-limited"; retryAfterSeconds: number };
 
@@ -104,6 +175,7 @@ export class User extends DurableObject<Env> {
         this.sql
           .exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'devices'")
           .toArray().length > 0;
+      if (this.schemaReady) this.sql.exec(TRIPS_SCHEMA);
     }
     return this.schemaReady;
   }
@@ -115,7 +187,7 @@ export class User extends DurableObject<Env> {
   start(companion: NewCompanion, watch: Enrollment): Device {
     const now = Date.now();
     if (!this.hasSchema()) {
-      for (const statement of SCHEMA) this.sql.exec(statement);
+      for (const statement of [...SCHEMA, TRIPS_SCHEMA]) this.sql.exec(statement);
       this.schemaReady = true;
     }
     return this.ctx.storage.transactionSync(() => {
@@ -211,7 +283,88 @@ export class User extends DurableObject<Env> {
       this.sql.exec("UPDATE devices SET last_seen_at = ? WHERE id = ?", now, row.id);
       row.last_seen_at = now;
     }
-    return { status: "ok", device: toDevice(row) };
+    const active = this.sql
+      .exec<{ id: string }>("SELECT id FROM trips WHERE active = 1 AND keep_until > ?", now)
+      .toArray()[0];
+    return { status: "ok", device: toDevice(row), activeTripId: active?.id ?? null };
+  }
+
+  /**
+   * Lists a new trip, made active when `active` is set, unless the user
+   * already has `MAX_TRIPS`. `previousActive` is the trip that was active
+   * before, whose monitor the caller stops. `gone` when the user was deleted.
+   */
+  addTrip(trip: NewTrip, active: boolean): AddTrip {
+    if (!this.hasSchema()) return { status: "gone" };
+    const now = Date.now();
+    return this.ctx.storage.transactionSync(() => {
+      this.pruneTrips(now);
+      const count = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM trips").one().n;
+      if (count >= MAX_TRIPS) return { status: "full" };
+      const previousActive = active ? this.clearActive() : null;
+      this.sql.exec(
+        `INSERT INTO trips (id, from_name, to_name, departs_at, arrives_at, keep_until, created_at, active)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        trip.id,
+        trip.from,
+        trip.to,
+        trip.departsAt,
+        trip.arrivesAt,
+        trip.keepUntil,
+        now,
+        active ? 1 : 0,
+      );
+      const row = this.findTrip(trip.id);
+      if (!row) throw new Error("trip not stored");
+      return { status: "added", trip: toSummary(row), previousActive };
+    });
+  }
+
+  /** The user's trips, by planned departure. */
+  listTrips(): TripSummary[] {
+    if (!this.hasSchema()) return [];
+    this.pruneTrips(Date.now());
+    return this.sql
+      .exec<TripRow>(`SELECT ${TRIP_COLUMNS} FROM trips ORDER BY departs_at, id`)
+      .toArray()
+      .map(toSummary);
+  }
+
+  /** Whether the user has this trip. */
+  hasTrip(tripId: string): boolean {
+    if (!this.hasSchema()) return false;
+    const row = this.findTrip(tripId);
+    return row !== undefined;
+  }
+
+  /**
+   * Makes a trip the active one, or with `null` leaves none active.
+   * `previousActive` is the trip that was active before, if another.
+   */
+  setActive(tripId: string | null): ActivateTrip {
+    if (!this.hasSchema()) return { status: "not-found" };
+    const now = Date.now();
+    return this.ctx.storage.transactionSync(() => {
+      this.pruneTrips(now);
+      if (tripId !== null && !this.findTrip(tripId)) return { status: "not-found" };
+      const before = this.clearActive();
+      if (tripId === null) return { status: "ok", trip: null, previousActive: before };
+      this.sql.exec("UPDATE trips SET active = 1 WHERE id = ?", tripId);
+      const row = this.findTrip(tripId);
+      if (!row) throw new Error("trip not stored");
+      return {
+        status: "ok",
+        trip: toSummary(row),
+        previousActive: before === tripId ? null : before,
+      };
+    });
+  }
+
+  /** Drops a trip from the list, the active one included. False when it was not listed. */
+  forgetTrip(tripId: string): boolean {
+    if (!this.hasSchema()) return false;
+    const cursor = this.sql.exec("DELETE FROM trips WHERE id = ?", tripId);
+    return cursor.rowsWritten > 0;
   }
 
   /** Every device, oldest first. */
@@ -228,25 +381,51 @@ export class User extends DurableObject<Env> {
   /**
    * Deletes the device and its token. The last device takes the user with it,
    * watches enrolled but not claimed included: every row of this object is
-   * deleted. False when there is no such device.
+   * deleted, and the ids of its trips are returned, for the caller to delete
+   * their objects. `null` when there is no such device; an empty list when
+   * the user goes on.
    */
-  async revokeDevice(deviceId: string): Promise<boolean> {
-    if (!this.hasSchema()) return false;
-    const remaining = this.ctx.storage.transactionSync(() => {
+  async revokeDevice(deviceId: string): Promise<string[] | null> {
+    if (!this.hasSchema()) return null;
+    const ended = this.ctx.storage.transactionSync(() => {
       if (!this.findDevice(deviceId)) return null;
       this.deleteTokens(deviceId);
       this.sql.exec("DELETE FROM devices WHERE id = ?", deviceId);
       const left = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM devices").one().n;
+      if (left > 0) return false;
       // The last device: no watch enrolled by it may still be claimed.
-      if (left === 0) this.sql.exec("DELETE FROM enrollments");
-      return left;
+      this.sql.exec("DELETE FROM enrollments");
+      return true;
     });
-    if (remaining === null) return false;
-    if (remaining === 0) {
-      this.schemaReady = false;
-      await this.ctx.storage.deleteAll();
-    }
-    return true;
+    if (ended === null) return null;
+    if (!ended) return [];
+    const trips = this.sql
+      .exec<{ id: string }>("SELECT id FROM trips")
+      .toArray()
+      .map((row) => row.id);
+    this.schemaReady = false;
+    await this.ctx.storage.deleteAll();
+    return trips;
+  }
+
+  /** Leaves no trip active; the one that was, if any. */
+  private clearActive(): string | null {
+    const row = this.sql
+      .exec<{ id: string }>("SELECT id FROM trips WHERE active = 1")
+      .toArray()[0];
+    if (row) this.sql.exec("UPDATE trips SET active = 0 WHERE active = 1");
+    return row?.id ?? null;
+  }
+
+  /** Drops the listings kept past their trip's latest end; their objects end themselves. */
+  private pruneTrips(now: number): void {
+    this.sql.exec("DELETE FROM trips WHERE keep_until <= ?", now);
+  }
+
+  private findTrip(tripId: string): TripRow | undefined {
+    return this.sql
+      .exec<TripRow>(`SELECT ${TRIP_COLUMNS} FROM trips WHERE id = ?`, tripId)
+      .toArray()[0];
   }
 
   private insertDevice(device: NewDevice, now: number): void {

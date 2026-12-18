@@ -1,6 +1,6 @@
 # Backend API
 
-The backend's HTTP interface, which the watch app and the companions call. Every endpoint is under `/api/`. This page grows with the backend; the search is #20's, storing a chosen trip and serving it #22's. Why identity works this way is in [`architecture.md`](architecture.md), *Security and privacy*.
+The backend's HTTP interface, which the watch app and the companions call. Every endpoint is under `/api/`. This page grows with the backend: pairing is #21's, the search #20's, the trip store and its monitor #22's. Why identity works this way is in [`architecture.md`](architecture.md), *Security and privacy*.
 
 ## Conventions
 
@@ -14,16 +14,17 @@ The backend's HTTP interface, which the watch app and the companions call. Every
 
 | Status | Meaning |
 |:--|:--|
-| 200, 201, 204 | Done; 201 when something was created, 204 with no body |
+| 200, 201, 204 | Done; 201 when something was created, 204 with no body (also: no trip is active) |
 | 400 | The request is malformed: a field missing or of the wrong form; or open data refused a search as asked |
 | 401 | No valid token |
 | 403 | The token is valid but this device may not do this |
 | 404 | No such thing, or not any more: unknown, expired, used or revoked |
 | 405 | Wrong method |
+| 409 | The user already keeps as many trips as allowed (10); delete one first |
 | 413 | Body over 1 KB |
 | 429 | Over a rate limit; wait `retry-after` seconds |
 | 502 | Open data failed: no answer, an error, or an answer the backend cannot read |
-| 503 | Too many pairings in flight, a redemption that failed and gave its code back, open data's own rate limit, or a search with no API key configured; try again in `retry-after` seconds |
+| 503 | Too many pairings in flight, a redemption that failed and gave its code back, open data's own rate limit, the backend's budget of open data calls spent (*Trips*, *The monitor*), or a search with no API key configured; try again in `retry-after` seconds |
 
 ## Identity without accounts
 
@@ -163,11 +164,11 @@ The caller's user's devices, oldest first, with `current` marking the caller.
 
 ### `DELETE /api/devices/{id}`
 
-Revokes a device of the caller's user, the caller itself included: its token stops working at once. `204`; `404` when the user has no such device. Revoking the last device deletes the user.
+Revokes a device of the caller's user, the caller itself included: its token stops working at once. `204`; `404` when the user has no such device. Revoking the last device deletes the user, and its trips with it.
 
 ## Trip search
 
-A companion plans a trip in two steps: it finds the two stops by name, then searches connections between them. Both are answered from Open Journey Planner 2.0 on opentransportdata.swiss, one call each, with the backend's key; the companion never sees OJP or the key. Only a companion searches: a watch's token is `403`, since the watch never plans a trip ([`architecture.md`](architecture.md), *Tiers*). Choosing a connection and making it the active trip is #22's.
+A companion plans a trip in two steps: it finds the two stops by name, then searches connections between them. Both are answered from Open Journey Planner 2.0 on opentransportdata.swiss, one call each, with the backend's key; the companion never sees OJP or the key. Only a companion searches: a watch's token is `403`, since the watch never plans a trip ([`architecture.md`](architecture.md), *Tiers*). Each search asks the backend-wide budget of open data calls first, and is `503` with `retry-after` when it is spent (*Trips*, *The monitor*). Choosing a connection and making it the active trip is *Trips*, below.
 
 ### `POST /api/stops/search`
 
@@ -217,7 +218,7 @@ Connections between two stops, leaving at a time or arriving by one.
 ```
 
 - **`legs`** are the trip timeline's legs exactly ([`trip-timeline.md`](trip-timeline.md), `contract/timeline.schema.json`), so a companion shows a connection with the code that shows a trip. Their times are the timeline's, Unix seconds in `[planned, expected]` pairs, not ISO 8601. Walks and margins are timed at OJP's walking pace until the user's pace is stored; `heldPct` is absent, as a search has no history.
-- **`ref`** names the connection for the step that makes it a trip (#22): opaque, not a secret, and not trusted, since a forged one can only name another connection.
+- **`ref`** names the connection for `POST /api/trips`, which makes it a trip: opaque, not a secret, and not trusted, since a forged one can only name another connection, or none. It holds the search's two stops, the trip's planned start (its first departure less the walk to it), and a key of its rides: each one's operating day, journey and planned times of boarding and alighting, which neither a delay nor a platform change alters.
 - No connection is an empty list: OJP said it found none, sent no trips with only notes beside them (`TRIP_REALTIMEINCOMPLETE` and the like), or found walks only, which are no connection (the timeline needs a ride). `404` when OJP does not know `from` or `to`; `400` when it refuses the request itself: `at` outside the timetable it holds (it often holds less than the year allowed here, as the timetable changes each December), or `from` and `to` the same place under two references. A connection OJP writes in a shape the timeline cannot carry is left out, and the others are kept; when none is left, or OJP reports any other problem or a false status, `502`.
 
 How an OJP answer becomes the timeline, which the contract's fixtures pin down:
@@ -226,6 +227,80 @@ How an OJP answer becomes the timeline, which the contract's fixtures pin down:
 - A ride is `realtime: false` when no stop of it has a live time (`RecordedAtTime` or `EstimatedTime`) and nothing in it is cancelled: OJP 2.0 has no flag for "no live data", so a leg whose operator sends none has timetabled times only. A ride with live data takes each stop's recorded time, else its estimated one; a time with neither keeps the last delay known before it on the ride, and no expected time comes before the one before it. `Cancelled` on the service makes the ride `cancelled`; `NotServicedStop` makes the stop `cancelled`, and so do `NoBoardingAtStop` on the boarding stop and `NoAlightingAtStop` on the alighting one, where the user can no longer get on or off.
 - Walks (`ContinuousLeg` on foot, `TransferLeg` on foot) before the first ride and after the last are walk legs, rounded up to whole minutes; between two rides they are the transfer's walk, counted in `marginMin`, never sent as walks. A walk takes its `WalkDuration` and `BufferTime` when OJP gives them apart (a buffer, such as a check-in, is time the user cannot spend), else its whole `Duration`, which for a `TransferLeg` on this platform is the minimum time the change takes (not the wait after it), so the margin errs short. A connection with a leg by other means (a bicycle, a taxi, shuttle or check-in transfer, even one offered beside a walk), a transfer missed by more than a day, or planned times going backwards is left out, as the timeline cannot carry it. A boarding stop's live arrival sets the delay its departure starts from.
 - Coordinates come from the answer's places, by stop point; `fetchedAt` is OJP's response time.
+
+## Trips
+
+A companion stores a connection a search listed as a trip of its user, and makes one trip the **active** one; the watch app reads the active trip's timeline. A user keeps at most 10 trips; at most one is active. Every device of the user reads them; only a companion stores, deletes or chooses the active trip, and a watch's token is `403` for those.
+
+**Reads never call open data.** A read returns the timeline as the backend stored it last, the trip timeline of [`trip-timeline.md`](trip-timeline.md) exactly (`contract/timeline.schema.json`), whose header stamps it: `rev`, raised by one whenever anything but `fetchedAt` changes, and `fetchedAt`, when the backend last fetched the trip from open data, which is what the watch's data age counts from. Only the active trip's monitor calls open data to refresh it (*The monitor*), so reads cost no open data calls however often they come ([`architecture.md`](architecture.md), *The caching rule*, 1).
+
+**A trip is deleted** with everything stored for it an hour after its last arrival, the expected one when it is late, and never later than 24 hours after its planned arrival; so is every trip of a user whose last device is revoked. No location is stored, ever.
+
+A trip as listed:
+
+```json
+{
+  "id": "<22 characters>",
+  "from": "Lindenau",
+  "to": "Oberwil",
+  "departsAt": "2026-03-12T06:42:00.000Z",
+  "arrivesAt": "2026-03-12T08:21:00.000Z",
+  "active": true
+}
+```
+
+`id` is the timeline's `tripId`. `from` and `to` are the first ride's boarding stop and the last ride's alighting stop; `departsAt` and `arrivesAt` their planned times. The timeline has the live ones.
+
+### `POST /api/trips`
+
+Stores a connection as a trip; a companion only.
+
+```json
+{ "ref": "<a connection's ref>", "active": true }
+```
+
+`ref` is a connection's `ref` from `POST /api/trips/search`; `active`, default `false`, makes the trip the active one, in place of any other. The backend finds the connection again with one call to OJP (a `TripRequest` from its planned start, live data in), so it counts against the user's trip searches (*Rate limits*) and the budget as a search does. `201`:
+
+```json
+{
+  "trip": { "id": "...", "from": "Lindenau", "to": "Oberwil", "departsAt": "...", "arrivesAt": "...", "active": true },
+  "timeline": { "v": 1, "tripId": "...", "rev": 1, "fetchedAt": 1773297060, "legs": ["..."] }
+}
+```
+
+`400` for a `ref` that is not one; `404` when OJP no longer offers the connection (the companion searches again), or it has ended; `409` when the user already keeps 10 trips; `502` and `503` as for a search.
+
+### `GET /api/trips`
+
+The user's trips, by planned departure: `200` `{ "trips": [ ... ] }`.
+
+### `GET /api/trips/active`
+
+The active trip's timeline, for the watch app (and the face, once it pairs, #61): `200` with the timeline as the body, `content-type: application/json`; `204` with no body when no trip is active, or the active one has ended.
+
+### `PUT /api/trips/active`
+
+Makes a trip the active one; a companion only. `{ "id": "<trip id>" }`, or `{ "id": null }` for none. `200` `{ "trip": { ... } }`, or `204` for none; `404` when the user has no such trip, or it has ended. The trip active before, if another, stops being monitored.
+
+### `DELETE /api/trips/active`
+
+Leaves no trip active; the trip stays stored. `204`; a companion only.
+
+### `GET /api/trips/{id}`
+
+A trip's timeline, as for the active one; `404` when the user has no such trip.
+
+### `DELETE /api/trips/{id}`
+
+Deletes a trip and everything stored for it, the active one included; a companion only. `204`; `404` when the user has no such trip.
+
+### The monitor
+
+The active trip's monitor refreshes it from open data on the adaptive interval of [`architecture.md`](architecture.md), *The refresh interval*: every 5 minutes from an hour before its first departure, every 2 minutes from 15 minutes before it, and every minute in a decision window (the 10 minutes before the first departure; from 10 minutes before the arrival at a transfer to the departure from it; the 10 minutes before the alighting), while its next departure, transfer or alighting is 2 minutes late or more, and once after a change an alert would act on (a cancellation, a stop no longer served, a platform change, a missed transfer); never more than once a minute, and not after the last arrival. A trip made active later starts on the same schedule; one stored long before it waits for its hour.
+
+- **One call a refresh**: a `TripRefineRequest` that sends back the trip's `TripResult` (its planned values: the trip's and each leg's ids, each call's `siri:StopPointRef`, name, planned platform and `TimetabledTime`, each ride's journey), so that every leg is refined, with live data and places in and no track geometry or situations. If OJP cannot refine it (`REFINE_OBJECTNOTFOUND`, an unknown leg), or the answer the trip was stored from left out something a refine needs, the trip is refreshed from then on by searching for it again, as `POST /api/trips` found it. Stop positions a refine answer leaves out are kept from before.
+- **The budget**: one count of the calls made with the OJP key, for the whole backend, over a rolling minute and a rolling 24 hours, asked before every call. Planning (a stop search, a trip search, a trip stored) may use all of the key's 50 a minute and 20,000 a day; refreshes in a decision window 90 % of them, routine refreshes 80 %, so planning always has room and the routine refreshes are stretched first (`OJP_BUDGET` in `backend/src/config.ts`). A refresh the budget refuses waits until it has room, and calls nothing.
+- **Failures**: a refresh that fails (no answer, an error, OJP's own rate limit, an answer that cannot be read) keeps the last good timeline, so its data age grows, and the next waits 1 minute, doubled for each failure in a row up to 15 (`REFRESH_BACKOFF`).
 
 ## Rate limits
 
@@ -236,18 +311,21 @@ How an OJP answer becomes the timeline, which the contract's fixtures pin down:
 | Wrong codes | Everyone | 500 in 10 min, then no code is accepted until the window ends |
 | Claim polls | Client address | 150 in 10 min |
 | Any request with a token | The token | 30 a minute |
-| Trip searches | The user, all its devices | 10 in 10 min |
+| Trip searches and trips stored | The user, all its devices | 10 in 10 min |
 | Stop searches | The user, all its devices | 30 in 10 min |
 
-The per-token limit is provisional: it is sized for the watch app's poll every 30 to 60 s and the face's every 5 minutes (`TOKEN_LIMIT` in `backend/src/config.ts`). Reads cost no open data calls, so it caps what one leaked or runaway token costs the backend: [`architecture.md`](architecture.md), *Open data: limits, refresh and caching*, sizes it and proposes 12 a minute, which is open for the owner; it stays 30 until then. The open data quota itself is protected by the caching rule and the backend-wide budget in that section. Searches are what call open data on a user's request, and the key allows 50 calls a minute and 20,000 a day for everyone, so each kind has its own limit per user, checked together with the token's: a search either refuses costs neither. Searches are also callers of the backend-wide budget, which #32 builds (`TRIP_SEARCH_LIMIT`, `STOP_SEARCH_LIMIT`).
+The per-token limit is provisional: it is sized for the watch app's poll every 30 to 60 s and the face's every 5 minutes (`TOKEN_LIMIT` in `backend/src/config.ts`). Reads cost no open data calls, so it caps what one leaked or runaway token costs the backend: [`architecture.md`](architecture.md), *Open data: limits, refresh and caching*, sizes it and proposes 12 a minute, which is open for the owner; it stays 30 until then. The open data quota itself is protected by the caching rule and the backend-wide budget in that section. Searches, and storing a trip, are what call open data on a user's request, and the key allows 50 calls a minute and 20,000 a day for everyone, so each kind has its own limit per user, checked together with the token's: a request either refuses costs neither (`TRIP_SEARCH_LIMIT`, `STOP_SEARCH_LIMIT`). They are also callers of the backend-wide budget (*The monitor*), asked after both, which refuses with `503` when the key's limits are reached: the service is short, not the user over a limit.
 
 Client addresses are the ones Cloudflare reports. An IPv4 address counts as it is; an IPv6 address counts as its /64, since one host usually holds a whole /64, and an IPv4-mapped IPv6 address as its IPv4 address. Many phones can share one IPv4 address behind a carrier's NAT, so the per-address limits are set well above what one person pairing needs.
 
 ## Storage
 
-Pairing and devices live in Durable Objects with SQLite storage, as `architecture.md`'s *Storage and persistence* has it:
+Pairing, devices and trips live in Durable Objects with SQLite storage, as `architecture.md`'s *Storage and persistence* has it:
 
 - **`User`**, one per user, named by the user id in its tokens: the devices, their token hashes, the per-token and per-user counters, and the watches enrolled by a redeemed code but not yet claimed. A claim turns an enrollment into a device there, in one step, so a claim cut short can simply be repeated. Its tables are created by the first device and never by a lookup or a claim, so a token naming a user that does not exist leaves nothing behind, and a user whose last device was revoked cannot come back.
 - **`Pairings`**, one for the whole backend: the pairings in flight and the per-address counters. Client addresses are kept only as salted hashes, and only until their window ends; an alarm deletes ended pairings and counters.
+- **`User`** also lists the user's trips (each one's id, ends and planned times) and says which is active, so a read of the active trip takes the `User` object that authorises it and the trip's own, and no more.
+- **`Trip`**, one per stored trip, named by its id: the timeline as served, what a refresh sends back to OJP, and the monitor's state (when it last tried, failures in a row, whether the last refresh showed a change an alert would act on). Its alarm is the monitor while the trip is active, and deletes the trip at its end in any case. Like `User`, it creates its table only when the trip is stored, so an unknown id leaves nothing behind. It hibernates between refreshes: the alarm leaves no timer or promise behind, and every OJP call has its 10-second timeout.
+- **`Budget`**, one for the whole backend: the OJP calls of the last minute, each with its time, and of the last 24 hours, by the minute.
 
 Why Durable Objects and not KV: a code must be used once and a limit must count exactly, which takes a read and a write that no other request can come between. A Durable Object is one single-threaded instance with transactional storage, so it gives exactly that. KV is eventually consistent: a write can take 60 seconds or more to be seen elsewhere, so a code could be redeemed twice, a revoked token could keep working for a minute, and counters would undercount; Cloudflare advises against it for frequently written keys and atomic operations. The Workers rate limiting binding is approximate and counts per location. The cost is that `Pairings` is a single object: it handles on the order of a thousand requests a second, far more than pairing needs, and could be split by the code's first character if that ever changed. Durable Objects with SQLite are on the Workers Free plan too (100,000 requests and 100,000 rows written a day; [`architecture.md`](architecture.md), *Running on Cloudflare*); each authenticated request writes a row for its token's counter, and once a minute another for its device's `lastSeenAt`.

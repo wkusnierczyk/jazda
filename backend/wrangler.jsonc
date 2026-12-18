@@ -11,14 +11,21 @@
   "send_metrics": false,
   // Durable Objects with SQLite storage (docs/api.md, *Storage*): one `User`
   // per set of devices paired together, holding the devices and their token
-  // hashes; one `Pairings` for the pairing codes in flight.
+  // hashes and listing their trips; one `Pairings` for the pairing codes in
+  // flight; one `Trip` per stored trip, its timeline and its monitor; one
+  // `Budget` counting the calls to open data.
   "durable_objects": {
     "bindings": [
       { "name": "USERS", "class_name": "User" },
-      { "name": "PAIRINGS", "class_name": "Pairings" }
+      { "name": "PAIRINGS", "class_name": "Pairings" },
+      { "name": "TRIPS", "class_name": "Trip" },
+      { "name": "BUDGET", "class_name": "Budget" }
     ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["User", "Pairings"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["User", "Pairings"] },
+    { "tag": "v2", "new_sqlite_classes": ["Trip", "Budget"] }
+  ],
   // The open data API key, a Worker secret set by the owner (#15), never a
   // var: `wrangler secret put OJP_API_KEY`. Named here so `wrangler types`
   // types it; the tests bind a fake (vitest.config.ts).

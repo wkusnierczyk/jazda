@@ -7,44 +7,42 @@ import {
 } from "./config";
 import { COMPANION_KINDS, isWatchKind } from "./devices";
 import { error, json, readObject, stringField } from "./http";
+import { budget } from "./budget";
+import { encodeRef } from "./connection";
 import {
-  NO_MATCH_PROBLEMS,
-  NOTE_PROBLEMS,
+  failedEmpty,
   type OjpCall,
   OjpError,
   postOjp,
   problems,
   REQUEST_PROBLEMS,
-  statusFalse,
   stopRequest,
   tripRequest,
   UNKNOWN_PLACE_PROBLEMS,
 } from "./ojp";
-import { base64url } from "./secrets";
 import type { Leg } from "./timeline";
 import { readStops, stopRefPattern } from "./stops";
 import { compactLegs, type OjpTrip, readTripDelivery, OjpFormatError } from "./trips";
-import type { XmlElement } from "./xml";
 
 // The companion's search (docs/api.md, *Trip search*): stops by name, then connections between
-// two of them, each as the timeline's legs. Choosing a connection and storing it as a trip is
-// #22's; a connection's `ref` is what that step takes back.
+// two of them, each as the timeline's legs. A connection's `ref` is what the trip store takes
+// back to store it as a trip (store.ts).
 
 /** The furthest a search may look back or ahead of now. */
 const SEARCH_WINDOW_MS = 366 * 24 * 60 * 60 * 1000;
 
-function ojpCall(env: Env): OjpCall | null {
+export function ojpCall(env: Env): OjpCall | null {
   const apiKey = env.OJP_API_KEY;
   if (typeof apiKey !== "string" || apiKey === "") return null;
   return { apiKey, requestorRef: OJP_REQUESTOR_REF, now: new Date() };
 }
 
-function notConfigured(): Response {
+export function notConfigured(): Response {
   return error(503, "trip search is not available", { "retry-after": "60" });
 }
 
 /** The response for a failed call to OJP; the cause goes to the log, never the key. */
-function upstreamFailure(thrown: unknown): Response {
+export function upstreamFailure(thrown: unknown): Response {
   if (thrown instanceof OjpError && thrown.failure === "rate-limited") {
     console.warn("OJP rate limited");
     return error(503, "open data is busy; try again", { "retry-after": "60" });
@@ -56,26 +54,23 @@ function upstreamFailure(thrown: unknown): Response {
   throw thrown;
 }
 
-/**
- * For an answer with no results: an empty list when OJP says nothing matched; otherwise a
- * failure when it reports a problem that is not a note, or a false status. OJP failing is not
- * the same as finding nothing.
- */
-function failedEmpty(root: XmlElement): void {
-  const codes = problems(root);
-  if (codes.some((code) => NO_MATCH_PROBLEMS.has(code))) return;
-  const failures = codes.filter((code) => !NOTE_PROBLEMS.has(code));
-  if (failures.length > 0) {
-    throw new OjpError("unavailable", `OJP answered no results with ${failures.join(", ")}`);
-  }
-  if (statusFalse(root)) {
-    throw new OjpError("unavailable", "OJP answered no results with a false status");
-  }
+/** Only a companion searches: the watch app never plans a trip (docs/architecture.md). */
+export function companionOnly(kind: string): Response | null {
+  return isWatchKind(kind) ? error(403, "only a companion searches") : null;
 }
 
-/** Only a companion searches: the watch app never plans a trip (docs/architecture.md). */
-function companionOnly(kind: string): Response | null {
-  return isWatchKind(kind) ? error(403, "only a companion searches") : null;
+/**
+ * Asks the backend-wide budget for one planning call to OJP: `null` when it allows it, else the
+ * response, `503` with `retry-after`, as for OJP's own rate limit: the service is short, not the
+ * user over a limit.
+ */
+export async function planningBudget(env: Env): Promise<Response | null> {
+  const verdict = await budget(env).take("plan");
+  if (verdict.allowed) return null;
+  console.warn("OJP budget spent for planning");
+  return error(503, "open data is busy; try again", {
+    "retry-after": String(verdict.retryAfterSeconds),
+  });
 }
 
 /** `POST /api/stops/search`: stops whose name matches what the user typed. */
@@ -95,6 +90,8 @@ export async function searchStops(request: Request, env: Env): Promise<Response>
   if (refused) return refused;
   const call = ojpCall(env);
   if (!call) return notConfigured();
+  const busy = await planningBudget(env);
+  if (busy) return busy;
   try {
     const root = await postOjp(call, stopRequest(call, query));
     const stops = readStops(root);
@@ -107,34 +104,10 @@ export async function searchStops(request: Request, env: Env): Promise<Response>
 
 /** A connection as the search lists it. */
 export interface Connection {
-  /** Opaque: names the connection for #22's step that makes it a trip. */
+  /** Opaque: names the connection for the trip store, which makes it a trip. */
   ref: string;
   /** The timeline's legs (contract/timeline.schema.json), times in Unix seconds. */
   legs: Leg[];
-}
-
-/**
- * The connection's `ref`: the search's ends, the planned first departure and each ride's
- * operating day, journey and boarding and alighting stop points, which is what finds the same
- * vehicles again. Not a secret and not trusted: a forged one names some other connection.
- */
-function connectionRef(trip: OjpTrip, from: string, to: string, legs: Leg[]): string {
-  const firstRide = legs.find((leg) => leg.kind === "ride");
-  const rides = trip.legs.flatMap((leg) =>
-    leg.kind === "ride"
-      ? [
-          [
-            leg.operatingDay ?? "",
-            leg.journeyRef ?? "",
-            leg.calls[0]?.ref ?? "",
-            leg.calls[leg.calls.length - 1]?.ref ?? "",
-          ],
-        ]
-      : [],
-  );
-  const dep = firstRide?.stops[0]?.dep?.[0] ?? 0;
-  const payload = JSON.stringify({ v: 1, from, to, dep, rides });
-  return base64url(new TextEncoder().encode(payload));
 }
 
 function stopRef(body: Record<string, unknown>, name: string): string | null {
@@ -174,6 +147,8 @@ export async function searchTrips(request: Request, env: Env): Promise<Response>
   if (refused) return refused;
   const call = ojpCall(env);
   if (!call) return notConfigured();
+  const busy = await planningBudget(env);
+  if (busy) return busy;
 
   let trips: OjpTrip[];
   try {
@@ -202,7 +177,7 @@ export async function searchTrips(request: Request, env: Env): Promise<Response>
   for (const trip of trips) {
     try {
       const legs = compactLegs(trip);
-      connections.push({ ref: connectionRef(trip, from, to, legs), legs });
+      connections.push({ ref: await encodeRef(trip, from, to), legs });
     } catch (thrown) {
       // One trip OJP wrote in a shape the timeline cannot carry does not sink the others.
       if (!(thrown instanceof OjpFormatError)) throw thrown;

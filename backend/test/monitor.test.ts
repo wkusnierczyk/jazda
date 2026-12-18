@@ -1,0 +1,273 @@
+import { env } from "cloudflare:workers";
+import { reset, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { budget } from "../src/budget";
+import { OJP_BUDGET, REFRESH, REFRESH_BACKOFF, TRIP_GRACE_MS } from "../src/config";
+import type { Ride, Timeline } from "../src/timeline";
+import { trips } from "../src/trip";
+import type { TripSummary } from "../src/user";
+import { call, pairNewUser } from "./helpers";
+import {
+  answerOjp,
+  recording,
+  sent,
+  serviceRequest,
+  shifted,
+  textAt,
+  transferQuery,
+  xmlResponse,
+} from "./ojp";
+
+// The trip monitor: the active trip's alarm refreshes it from OJP on the adaptive interval, and
+// every trip's alarm deletes it after its arrival (docs/architecture.md, *The refresh interval*;
+// docs/api.md, *Trips*). Each test runs the alarm itself at a time it sets.
+
+const MINUTE = 60_000;
+
+/** A time of the transfer trip's day, in 2037, ms: `at("06:32")`. */
+function at(clock: string): number {
+  return shifted(`2026-03-12T${clock}:00Z`);
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(at("06:31"));
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  await reset();
+});
+
+interface Stored {
+  companion: string;
+  watch: string;
+  trip: TripSummary;
+  timeline: Timeline;
+}
+
+/** A user with the transfer trip stored at 06:31 (when the search answered), active. */
+async function storedTrip(active = true): Promise<Stored> {
+  const { companion, watch } = await pairNewUser();
+  answerOjp(() => xmlResponse(recording("transfer")));
+  const search = await call("/api/trips/search", { token: companion.token, body: transferQuery });
+  const { connections } = await search.json<{ connections: { ref: string }[] }>();
+  const created = await call("/api/trips", {
+    token: companion.token,
+    body: { ref: connections[0]?.ref, active },
+  });
+  expect(created.status).toBe(201);
+  const body = await created.json<{ trip: TripSummary; timeline: Timeline }>();
+  return { companion: companion.token, watch: watch.token, ...body };
+}
+
+async function alarmOf(tripId: string): Promise<number | null> {
+  return runInDurableObject(trips(env, tripId), (_instance, state) => state.storage.getAlarm());
+}
+
+/** Runs the trip's alarm at `clock`, with OJP answering `answer`. */
+async function runAlarm(tripId: string, clock: string, answer: () => Response): Promise<void> {
+  vi.setSystemTime(at(clock));
+  answerOjp(answer);
+  expect(await runDurableObjectAlarm(trips(env, tripId))).toBe(true);
+}
+
+async function active(token: string): Promise<Timeline> {
+  const response = await call("/api/trips/active", { token });
+  expect(response.status).toBe(200);
+  return response.json();
+}
+
+/** The refine answer with the first ride's live times `minutes` later than recorded. */
+function refineLater(minutes: number): string {
+  return recording("refine/transfer").replace(
+    /<EstimatedTime>2037-03-12T0([67]):(\d\d):00Z<\/EstimatedTime>/g,
+    (whole, hour: string, minute: string) => {
+      const time = new Date(Date.UTC(2037, 2, 12, Number(hour), Number(minute) + minutes));
+      // Only the first ride, which ends at 07:50: the second's times stay.
+      if (Number(hour) === 7 && Number(minute) > 50) return whole;
+      return `<EstimatedTime>${time.toISOString().replace(".000", "")}</EstimatedTime>`;
+    },
+  );
+}
+
+describe("the monitor's refresh", () => {
+  it("sets the first refresh by the interval: delayed, so a minute after the search", async () => {
+    const { trip } = await storedTrip();
+    // 06:31 is within 15 minutes of the first departure, which is 2 minutes late.
+    expect(await alarmOf(trip.id)).toBe(at("06:32"));
+  });
+
+  it("refreshes with one TripRefineRequest that sends the trip back", async () => {
+    const { trip, watch, timeline } = await storedTrip();
+    await runAlarm(trip.id, "06:32", () => xmlResponse(recording("refine/transfer")));
+    expect(sent).toHaveLength(1);
+    const refine = serviceRequest(sent[0], "OJPTripRefineRequest");
+    expect(textAt(refine, "TripResult", "Id")).toBe("ID-SAMPLE-TRANSFER-1");
+    expect(textAt(refine, "RefineParams", "UseRealtimeData")).toBe("full");
+    expect(sent[0]?.headers.get("authorization")).toBe("Bearer test-key-not-a-real-one");
+    // The same live times: the same legs and `rev`, positions kept from the search; a new
+    // `fetchedAt`, OJP's answer time.
+    const refreshed = await active(watch);
+    expect(refreshed).toEqual({ ...timeline, fetchedAt: at("06:33") / 1000 });
+    expect(await alarmOf(trip.id)).toBe(at("06:33"));
+  });
+
+  it("raises rev when the times change", async () => {
+    const { trip, watch, timeline } = await storedTrip();
+    await runAlarm(trip.id, "06:32", () => xmlResponse(refineLater(3)));
+    const refreshed = await active(watch);
+    expect(refreshed.rev).toBe(timeline.rev + 1);
+    const ride = refreshed.legs[1] as Ride;
+    expect(ride.stops[0]?.dep).toEqual([at("06:42") / 1000, at("06:47") / 1000]);
+    const transfer = refreshed.legs[2];
+    expect(transfer).toMatchObject({ kind: "transfer", marginMin: 3 });
+  });
+
+  it("refreshes again within a minute after a change an alert would act on", async () => {
+    const { trip, watch } = await storedTrip();
+    // 08:00: on the second ride, on time, outside any window: a routine refresh in 2 minutes.
+    await runAlarm(trip.id, "08:00", () => xmlResponse(recording("refine/transfer")));
+    expect(await alarmOf(trip.id)).toBe(at("08:02"));
+    const platform = recording("refine/transfer").replace(
+      "<EstimatedQuay>\n                    <Text xml:lang=\"de\">2</Text>",
+      "<EstimatedQuay>\n                    <Text xml:lang=\"de\">3</Text>",
+    );
+    expect(platform).not.toBe(recording("refine/transfer"));
+    await runAlarm(trip.id, "08:02", () => xmlResponse(platform));
+    expect(await alarmOf(trip.id)).toBe(at("08:03"));
+    const ride = (await active(watch)).legs[3] as Ride;
+    expect(ride.stops[ride.stops.length - 1]?.pl).toBe("3");
+    // The next refresh confirms it, with nothing new: back to routine.
+    await runAlarm(trip.id, "08:03", () => xmlResponse(platform));
+    expect(await alarmOf(trip.id)).toBe(at("08:05"));
+  });
+
+  it("never calls OJP twice within a minute, however often the alarm runs", async () => {
+    const { trip } = await storedTrip();
+    await runAlarm(trip.id, "06:32", () => xmlResponse(recording("refine/transfer")));
+    expect(sent).toHaveLength(1);
+    await runAlarm(trip.id, "06:32", () => xmlResponse(recording("refine/transfer")));
+    expect(sent).toHaveLength(0);
+    expect(await alarmOf(trip.id)).toBe(at("06:33"));
+  });
+
+  it("waits for the budget, without calling OJP, when refreshes have used their share", async () => {
+    const { trip, watch, timeline } = await storedTrip();
+    vi.setSystemTime(at("06:32"));
+    const urgentShare = Math.floor(OJP_BUDGET.perMinute * OJP_BUDGET.share.urgent);
+    for (let i = 0; i < urgentShare; i++) await budget(env).take("plan");
+    await runAlarm(trip.id, "06:32", () => xmlResponse(recording("refine/transfer")));
+    expect(sent).toHaveLength(0);
+    expect(await alarmOf(trip.id)).toBe(at("06:33"));
+    expect(await active(watch)).toEqual(timeline);
+    // Planning still has room.
+    expect((await budget(env).take("plan")).allowed).toBe(true);
+  });
+
+  it("keeps the last good timeline and backs off when OJP fails", async () => {
+    const { trip, watch, timeline } = await storedTrip();
+    await runAlarm(trip.id, "06:32", () => new Response("busy", { status: 429 }));
+    expect(sent).toHaveLength(1);
+    expect(await active(watch)).toEqual(timeline);
+    expect(await alarmOf(trip.id)).toBe(at("06:32") + REFRESH_BACKOFF.base);
+    await runAlarm(trip.id, "06:33", () => new Response("down", { status: 503 }));
+    expect(await alarmOf(trip.id)).toBe(at("06:33") + 2 * REFRESH_BACKOFF.base);
+    await runAlarm(trip.id, "06:35", () => xmlResponse("<OJP><nonsense/></OJP>"));
+    expect(await alarmOf(trip.id)).toBe(at("06:35") + 4 * REFRESH_BACKOFF.base);
+    // A good answer ends the backoff.
+    await runAlarm(trip.id, "06:39", () => xmlResponse(recording("refine/transfer")));
+    expect(await alarmOf(trip.id)).toBe(at("06:40"));
+    expect((await active(watch)).fetchedAt).toBe(at("06:33") / 1000);
+  });
+
+  it("searches again when OJP cannot refine the trip", async () => {
+    const { trip, watch, timeline } = await storedTrip();
+    const unknown = `<OJP xmlns="http://www.vdv.de/ojp" xmlns:siri="http://www.siri.org.uk/siri"><OJPResponse><siri:ServiceDelivery>
+      <siri:ResponseTimestamp>2037-03-12T06:32:00Z</siri:ResponseTimestamp>
+      <OJPTripRefineDelivery><siri:ResponseTimestamp>2037-03-12T06:32:00Z</siri:ResponseTimestamp>
+      <ErrorCondition><TripProblemType>REFINE_OBJECTNOTFOUND</TripProblemType></ErrorCondition>
+      </OJPTripRefineDelivery></siri:ServiceDelivery></OJPResponse></OJP>`;
+    await runAlarm(trip.id, "06:32", () => xmlResponse(unknown));
+    expect(await active(watch)).toEqual(timeline);
+    expect(await alarmOf(trip.id)).toBe(at("06:33"));
+    // From now on, a TripRequest from the trip's start, which finds it by its rides.
+    const later = recording("transfer").replace(
+      "<EstimatedTime>2037-03-12T06:44:00Z</EstimatedTime>",
+      "<EstimatedTime>2037-03-12T06:45:00Z</EstimatedTime>",
+    );
+    await runAlarm(trip.id, "06:33", () => xmlResponse(later));
+    expect(sent).toHaveLength(1);
+    const search = serviceRequest(sent[0], "OJPTripRequest");
+    expect(textAt(search, "Origin", "DepArrTime")).toBe("2037-03-12T06:33:00.000Z");
+    const refreshed = await active(watch);
+    expect(refreshed.rev).toBe(timeline.rev + 1);
+    expect((refreshed.legs[1] as Ride).stops[0]?.dep).toEqual([at("06:42") / 1000, at("06:45") / 1000]);
+  });
+
+  it("does not refresh a trip that is not active", async () => {
+    const { trip } = await storedTrip(false);
+    await runAlarm(trip.id, "06:44", () => xmlResponse(recording("refine/transfer")));
+    expect(sent).toHaveLength(0);
+    expect(await alarmOf(trip.id)).toBe(at("08:21") + TRIP_GRACE_MS);
+  });
+
+  it("waits for the monitored time of a trip stored long before it", async () => {
+    vi.setSystemTime(at("03:00"));
+    const { trip } = await storedTrip();
+    expect(await alarmOf(trip.id)).toBe(at("06:44") - REFRESH.monitorBefore);
+    await runAlarm(trip.id, "04:00", () => xmlResponse(recording("refine/transfer")));
+    expect(sent).toHaveLength(0);
+    expect(await alarmOf(trip.id)).toBe(at("05:44"));
+  });
+
+  it("stops refreshing at the arrival and deletes the trip after the grace", async () => {
+    const { trip, watch, companion } = await storedTrip();
+    await runAlarm(trip.id, "08:21", () => xmlResponse(recording("refine/transfer")));
+    expect(sent).toHaveLength(0);
+    expect(await alarmOf(trip.id)).toBe(at("08:21") + TRIP_GRACE_MS);
+    vi.setSystemTime(at("08:21") + TRIP_GRACE_MS);
+    expect(await runDurableObjectAlarm(trips(env, trip.id))).toBe(true);
+    expect(await alarmOf(trip.id)).toBeNull();
+    expect((await call("/api/trips/active", { token: watch })).status).toBe(204);
+    expect(await (await call("/api/trips", { token: companion })).json()).toEqual({ trips: [] });
+  });
+
+  it("keeps a late trip until its expected arrival and the grace", async () => {
+    const { trip, watch } = await storedTrip();
+    // The second ride arrives 30 minutes late.
+    const late = recording("refine/transfer").replace(
+      "<EstimatedTime>2037-03-12T08:21:00Z</EstimatedTime>",
+      "<EstimatedTime>2037-03-12T08:51:00Z</EstimatedTime>",
+    );
+    await runAlarm(trip.id, "08:10", () => xmlResponse(late));
+    expect(sent).toHaveLength(1);
+    await runAlarm(trip.id, "08:52", () => xmlResponse(late));
+    expect(await alarmOf(trip.id)).toBe(at("08:51") + TRIP_GRACE_MS);
+    // Past the planned arrival and the grace, the watch still has it.
+    vi.setSystemTime(at("08:21") + TRIP_GRACE_MS + MINUTE);
+    expect((await active(watch)).tripId).toBe(trip.id);
+  });
+
+  it("counts every refresh against the budget, within a minute of each other at most", async () => {
+    const { trip } = await storedTrip();
+    // From the first refresh to the arrival, run each alarm when it is due.
+    let calls = 0;
+    let alarm = await alarmOf(trip.id);
+    answerOjp(() => xmlResponse(recording("refine/transfer")));
+    let last = 0;
+    while (alarm !== null && alarm < at("08:21")) {
+      vi.setSystemTime(alarm);
+      await runDurableObjectAlarm(trips(env, trip.id));
+      expect(alarm - last).toBeGreaterThanOrEqual(MINUTE);
+      last = alarm;
+      calls = sent.length;
+      alarm = await alarmOf(trip.id);
+    }
+    // The first ride runs 2 minutes late, so every minute from 06:32 to the end of the transfer's
+    // window (86, to 07:57); every 2 minutes on the second ride, on time (6, 07:59 to 08:09);
+    // every minute in the 10 before the alighting (10, 08:11 to 08:20).
+    expect(calls).toBe(86 + 6 + 10);
+  });
+});

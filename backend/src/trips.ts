@@ -11,6 +11,7 @@ import {
   type Transfer,
   WALK_MAX_MIN,
 } from "./timeline";
+import { readRefineTrip, type RefineTrip } from "./refine";
 import { at, child, children, textAt, type XmlElement } from "./xml";
 
 // An OJP 2.0 `TripDelivery` read into trips, and a trip compacted into the timeline of
@@ -65,6 +66,8 @@ export interface OjpTrip {
   /** The `TripResult`'s id, unique within one delivery. */
   id: string;
   legs: (OjpRide | OjpWalk)[];
+  /** What a refresh sends back to OJP for this trip; `undefined` when OJP left out what it needs. */
+  refine: RefineTrip | undefined;
 }
 
 export interface TripDelivery {
@@ -264,10 +267,16 @@ function readWalk(leg: XmlElement, walk: XmlElement): OjpWalk {
   return { kind: "walk", seconds, to };
 }
 
-/** The trips of an OJP 2.0 response to a `TripRequest`. */
-export function readTripDelivery(root: XmlElement): TripDelivery {
-  const delivery = at(root, "OJPResponse", "ServiceDelivery", "OJPTripDelivery");
-  if (!delivery) throw new OjpFormatError("no OJPTripDelivery");
+/**
+ * The trips of an OJP 2.0 response to a `TripRequest`, or with `OJPTripRefineDelivery` to a
+ * `TripRefineRequest`, whose trips have the same shape.
+ */
+export function readTripDelivery(
+  root: XmlElement,
+  name: "OJPTripDelivery" | "OJPTripRefineDelivery" = "OJPTripDelivery",
+): TripDelivery {
+  const delivery = at(root, "OJPResponse", "ServiceDelivery", name);
+  if (!delivery) throw new OjpFormatError(`no ${name}`);
   const stamp =
     textAt(delivery, "ResponseTimestamp") ??
     textAt(root, "OJPResponse", "ServiceDelivery", "ResponseTimestamp");
@@ -301,7 +310,7 @@ function readTrip(
     if (walk) return readWalk(leg, walk);
     throw new OjpFormatError("a Leg that is neither timed, transfer nor continuous");
   });
-  return { id, legs };
+  return { id, legs, refine: readRefineTrip(result) };
 }
 
 /** At most `max` code points, as the schema counts them. */
