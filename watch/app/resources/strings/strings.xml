@@ -16,7 +16,7 @@
     <string id="NoCode">------</string>
     <string id="PairedWith">Paired with $1$</string>
     <string id="StatusOffline">Offline</string>
-    <string id="StatusFailing">No answer ($1$)</string>
+    <string id="StatusFailing">Failed ($1$)</string>
     <string id="StatusLoading">Loading the trip</string>
     <string id="StatusGettingCode">Getting a code</string>
     <string id="StatusWaiting">Enter it in the web app</string>

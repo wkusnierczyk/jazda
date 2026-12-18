@@ -317,4 +317,58 @@ module SessionTest {
         u.stop();
         return u.request(NOW + 3600, true) == Session.NONE;
     }
+
+    // A request with no answer after 120 s is given up as a failure, NO_ANSWER, and backed off; the
+    // watchdog marks it abandoned for Fetcher to cancel.
+    (:test)
+    function aRequestThatNeverAnswersIsGivenUp(logger as Logger) as Boolean {
+        var s = paired();
+        Test.assertEqual(s.request(NOW, true), Session.TRIP);
+        Test.assertEqual(s.request(NOW + 119, true), Session.NONE);
+        Test.assertMessage(!s.abandoned && s.inFlight == Session.TRIP, "still waiting");
+        Test.assertEqual(s.request(NOW + 120, true), Session.NONE);
+        Test.assertMessage(s.abandoned && s.inFlight == Session.NONE && s.failure == Cadence.NO_ANSWER
+            && s.status() == Session.FAILING, "given up");
+        Test.assertEqual(s.due, NOW + 150);
+        return s.request(NOW + 150, true) == Session.TRIP;
+    }
+
+    // An answer carries its request's number: a late answer to a request given up is dropped, the
+    // latest request's taken.
+    (:test)
+    function aLateAnswerToAnEarlierRequestIsDropped(logger as Logger) as Boolean {
+        var s = paired();
+        s.request(NOW, true);
+        var first = s.seq;
+        s.request(NOW + 120, true);
+        s.request(NOW + 150, true);
+        Test.assertMessage(s.seq == first + 1, "a second request");
+        s.answerTo(first, 401, null, NOW + 151);
+        Test.assertMessage(TOKEN.equals(s.token) && s.inFlight == Session.TRIP, "the late answer dropped");
+        s.answerTo(s.seq, 200, tripAnswer(NOW + 200), NOW + 152);
+        return s.trip != null && s.step == 0;
+    }
+
+    // No wait is longer than 5 minutes: a request due further ahead, as after the clock was set back,
+    // is brought in to 5 minutes from now.
+    (:test)
+    function aClockSetBackWaitsNoMoreThan5Minutes(logger as Logger) as Boolean {
+        var s = paired();
+        round(s, NOW, 200, tripAnswer(NOW + 60));
+        Test.assertEqual(s.request(NOW - 3600, true), Session.NONE);
+        Test.assertEqual(s.due, NOW - 3300);
+        return s.request(NOW - 3300, true) == Session.TRIP;
+    }
+
+    // A body with refreshAt and no timeline key is no trip, should Garmin Connect drop a key whose
+    // value is null; without a usable refreshAt it stays a failure.
+    (:test)
+    function refreshAtWithoutATimelineKeyIsNoTrip(logger as Logger) as Boolean {
+        var s = paired();
+        round(s, NOW, 200, {"refreshAt" => NOW + 300});
+        Test.assertMessage(s.status() == Session.NO_TRIP && s.step == 0 && s.due == NOW + 300, "no trip");
+        s = paired();
+        round(s, NOW, 200, {"refreshAt" => 5});
+        return s.status() == Session.FAILING;
+    }
 }

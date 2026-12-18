@@ -57,6 +57,11 @@ class Session {
     const ID_MOST = 32;
     const LABEL_MOST = 40;
 
+    // How long a request may stay in flight before it counts as a failure, Cadence.NO_ANSWER: the
+    // system's own time-outs come sooner, but a request whose callback never comes (the phone's app
+    // ended mid-request) would otherwise stop every request after it while the app is open.
+    const ANSWER_WAIT = 120;
+
     // The backend's token for this watch, and its device id there; null when unpaired.
     var token as String?;
     var deviceId as String?;
@@ -93,6 +98,11 @@ class Session {
     var changed as Boolean = false;
     // Set by stop: no request is sent, no answer taken.
     var stopped as Boolean = false;
+    // The number of the latest request sent, which its answer must carry (answerTo), and when it was
+    // sent; and whether the watchdog has just given up on it, so that Fetcher cancels it.
+    var seq as Number = 0;
+    var sentAt as Number = 0;
+    var abandoned as Boolean = false;
 
     // From what was stored: a token, or a pairing under way, or neither.
     function initialize(token as String?, deviceId as String?, code as String?, claimSecret as String?,
@@ -132,12 +142,25 @@ class Session {
 
     // The request to send now, if any, marked in flight: none while one is in flight, while no
     // connection is up, or before the next is due. connected is the reading of connectionAvailable.
+    // A request in flight for ANSWER_WAIT is given up as a failure (abandoned, for Fetcher to cancel),
+    // and its answer, should it come, dropped. No wait is ever longer than Cadence.LATEST, so a due
+    // further ahead, from a clock set back, is brought in to that.
     function request(now as Number, connected as Boolean) as Number {
         offline = !connected;
+        if (inFlight != NONE && (now - sentAt >= ANSWER_WAIT || now < sentAt)) {
+            inFlight = NONE;
+            abandoned = true;
+            fail(Cadence.NO_ANSWER, now);
+        }
+        if (due - now > Cadence.LATEST) {
+            due = now + Cadence.LATEST;
+        }
         if (stopped || inFlight != NONE || offline || now < due) {
             return NONE;
         }
         inFlight = token != null ? TRIP : claimSecret != null ? CLAIM : CODE;
+        seq++;
+        sentAt = now;
         return inFlight;
     }
 
@@ -145,6 +168,14 @@ class Session {
     // is in flight or no connection is up.
     function wake(now as Number) as Number {
         return Cadence.wake(now, inFlight != NONE || offline ? null : due);
+    }
+
+    // The answer to request number n: dropped unless n is the latest request's, as a cancelled or
+    // abandoned request's late answer would be.
+    function answerTo(n as Number, code as Number, data as Object?, now as Number) as Void {
+        if (n == seq) {
+            answer(code, data, now);
+        }
     }
 
     // The answer to the request in flight: the status code (negative for the system's own errors) and
@@ -217,7 +248,9 @@ class Session {
     }
 
     // GET /api/trips/active: 200 with the timeline, or a null timeline for no active trip, and
-    // refreshAt when the backend gives it. A 401: the token is no longer valid; pair again at once.
+    // refreshAt (in every answer, from the backend of #77 on). A body with refreshAt and no timeline key
+    // is no trip too: whether Garmin Connect keeps a key whose value is null, as the simulator does, is
+    // not known. A 401: the token is no longer valid; pair again at once.
     private function onTrip(status as Number, data as Object?, now as Number) as Void {
         if (status == 401) {
             token = null;
@@ -230,9 +263,9 @@ class Session {
             succeed(now);
             return;
         }
-        if (status == 200 && data instanceof Dictionary && (data as Dictionary<String, Object?>).hasKey("timeline")) {
-            var d = data as Dictionary<String, Object?>;
-            var at = d.get("refreshAt");
+        var d = data instanceof Dictionary ? data as Dictionary<String, Object?> : null;
+        var at = d != null ? d.get("refreshAt") : null;
+        if (status == 200 && d != null && (d.hasKey("timeline") || Trip.isTime(at))) {
             var refreshAt = Trip.isTime(at) ? at as Number : null;
             var t = d.get("timeline");
             var kind = t == null ? Trip.BAD : Trip.check(t);

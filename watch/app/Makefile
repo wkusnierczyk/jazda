@@ -287,6 +287,8 @@ sideload:
 ## Build the signed .iq store bundle, every product in the manifest [DEV_KEY EXPORT_DIR]
 export:
 	@test -n "$(APP_VERSION)" || { echo "No MAJOR.MINOR.PATCH application version found in $(MANIFEST)."; exit 1; }
+	@case "$$BACKEND_URL" in https://*) ;; *) \
+	  printf 'The store bundle talks to its backend through the phone, over https only, not "%s".\n' "$$BACKEND_URL"; exit 1 ;; esac
 	$(require_sdk)
 	$(require_key)
 	$(stamp)

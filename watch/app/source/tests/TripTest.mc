@@ -60,11 +60,20 @@ module TripTest {
         return same(s, ["IC 41", "Seeburg", "Lindenau", "7", 1773297840, "Oberwil", 1773303660, 1]);
     }
 
-    // A walk after the last ride: the trip's end is still the last ride's; a stop with no platform.
+    // A walk after the last ride: the trip's end is still the last ride's.
     (:test)
     function aWalkAfterTheLastRide(logger as Logger) as Boolean {
         var s = Trip.summary(fixture(Rez.JsonData.no_live_data));
         return same(s, ["IR 35", "Talmatt", "Seeburg", "3", 1773331500, "Alpweid", 1773334920, 1]);
+    }
+
+    // A boarding stop with no platform: none in the summary.
+    (:test)
+    function aBoardingStopWithNoPlatform(logger as Logger) as Boolean {
+        var t = sample();
+        stop(t, 1, 0).remove("pl");
+        Test.assertEqual(Trip.check(t), Trip.OK);
+        return Trip.summary(t).get(:fromPl) == null;
     }
 
     // From an hour before the first expected departure to the last expected arrival.

@@ -44,6 +44,13 @@ class Fetcher {
         var now = Time.now().value();
         var connected = System.getDeviceSettings().connectionAvailable;
         var kind = session.request(now, connected);
+        if (session.abandoned) {
+            // The watchdog gave up on a request that never answered: cancel it; its number drops its
+            // answer, should one come.
+            session.abandoned = false;
+            System.println(now + " abandoned");
+            Communications.cancelAllRequests();
+        }
         if (kind != Session.NONE) {
             System.println(now + " send " + kind);
             send(kind);
@@ -55,12 +62,13 @@ class Fetcher {
 
     // The callback of every request: there is never more than one in flight. data is the body parsed
     // from JSON, or null; the backend's errors carry a body too, but the status alone is acted on.
-    function onAnswer(code as Number, data as Dictionary or String or Null) as Void {
+    // context is the request's number (Session.seq), so a late answer to an earlier request is dropped.
+    function onAnswer(code as Number, data as Dictionary or String or Null, context as Object) as Void {
         if (session.stopped) {
             return;
         }
         var now = Time.now().value();
-        session.answer(code, data, now);
+        session.answerTo(context as Number, code, data, now);
         // The device log (GARMIN/Apps/LOGS/Jazda.TXT, when make sideload has created it): the time, the
         // code, the status (Session's enum), the seconds to the next request, and the pairing code the
         // screen shows; never a token, a claim secret or the trip.
@@ -94,7 +102,8 @@ class Fetcher {
         Communications.makeWebRequest(url, params, {
             :method => verb,
             :headers => headers,
-            :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
+            :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON,
+            :context => session.seq
         }, method(:onAnswer));
     }
 }

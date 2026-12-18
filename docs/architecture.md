@@ -218,7 +218,7 @@ The backend is the source of truth for trips and profiles; every other copy is a
 | Backend | `Budget`, one Durable Object for the open data budget (SQLite storage) | The calls made with each key over the last minute and 24 hours | Rolling: older counts are dropped | Counting starts over; the platform's own limits still hold |
 | Backend | KV | Station names and coordinates, formation cache | Refreshed at each timetable change | Rebuilt from open data |
 | Companion | Local database, encrypted | Saved and recurring trips, ticket QR payloads, settings | Until the user deletes them | Restore trips from the backend; tickets re-imported |
-| Watch app | `Application.Storage`, in small values (below) | Active trip (the next one too, later), pairing token, ticket QR payloads | Trip: until arrival; ticket: until its validity ends | Re-fetch on next launch |
+| Watch app | `Application.Storage`, in small values (below) | Active trip (the next one too, later), pairing token and device id (a pairing code and its claim secret while pairing), ticket QR payloads | Trip: until arrival; ticket: until its validity ends | Re-fetch on next launch |
 | Watch face | Its own `Application.Storage` (not shared with the app), in small values (below) | Active trip timeline only | Until arrival | Re-fetch on next background run |
 | Watch app | `Properties` (editable in Garmin Connect) | Simple settings: units, alert style, default trip | Persistent | Defaults |
 
@@ -228,7 +228,7 @@ The watch never stores location history. GPS fixes are used for progress and the
 
 `Application.Storage` does not take a large value safely. On an epix Pro (Gen 2) 47 mm with Connect IQ 6.0.4, one `Storage.setValue()` of a 5,000-byte value ended the app with an Out Of Memory error, which no `catch` stops, with about 26 KB free; a 372-byte value was fine. The documented limit of 32 KB a value is not the one that bites. A call costs about 18 ms a `setValue` and 14 ms a `getValue`, whatever the size, so reads and writes are budgeted by count. (Measured with Heartrate Time, [#15 there](https://github.com/wkusnierczyk/garmin-heartrate-time/issues/15); recorded in the owner's garmin-playbook, `reference/storage.md`.)
 
-So every value the watch stores is a few hundred bytes at most, free memory is checked before every write, and a trip switches from one revision to the next whole. The watch app's trip and ticket keys (the pairing token, #24, is one small value besides); the face's own store (#31) has the same trip keys, and `tripRepair`. In 0.1.0 the watch stores only the active trip; a next trip, when the app keeps one, has the same scheme under its own index, `next`.
+So every value the watch stores is a few hundred bytes at most, free memory is checked before every write, and a trip switches from one revision to the next whole. The watch app's trip and ticket keys (the pairing, #24, adds four short strings besides: `token`, `device`, and while pairing `pairCode` and `pairSecret`, each bounded to at most 128 characters; [`watch-app.md`](watch-app.md), *Pairing*); the face's own store (#31) has the same trip keys, and `tripRepair`. In 0.1.0 the watch stores only the active trip; a next trip, when the app keeps one, has the same scheme under its own index, `next`.
 
 | Key | Value | Size |
 |:--|:--|:--|

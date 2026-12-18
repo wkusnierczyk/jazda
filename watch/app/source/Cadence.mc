@@ -15,6 +15,9 @@ module Cadence {
     const FIRST_BACKOFF = 30;
     // A 429 skips the first step: it starts at 60 s.
     const RATE_LIMITED = 429;
+    // The code of a request given up after Session.ANSWER_WAIT with no answer: below every code the
+    // system gives.
+    const NO_ANSWER = -10000;
 
     // The next fetch after an answer received at now: at refreshAt plus LANDING, between SOONEST and
     // LATEST after the answer; LATEST after it when the answer has no usable refreshAt (missing, not a

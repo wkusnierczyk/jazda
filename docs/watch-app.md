@@ -19,9 +19,10 @@ While the app is open it reads `GET /api/trips/active`, one request at a time, e
 - at launch, and at once after pairing;
 - after an answer, at `refreshAt` plus 15 s, but no sooner than 30 s and no later than 5 minutes after it; with a trip or with none (the backend gives `refreshAt` in every answer, now plus its idle interval of 5 minutes with no trip or after the arrival); without a usable `refreshAt` (missing, not a number, or before 2020), 5 minutes after it;
 - after a failure, 30 s, then 60, 120 and 240 s for each further failure in a row, then every 5 minutes; a `429` starts at 60 s. Every status but `200` and `401` is a failure, the system's own negative codes and `Communications.UNKNOWN_ERROR` (0) included, and so is a `200` whose body is not the read's answer or whose timeline is not one the app can read;
-- never while `System.getDeviceSettings().connectionAvailable` is false, which it reads every 30 s and before each request; the request due goes at the first reading that is true.
+- never while `System.getDeviceSettings().connectionAvailable` is false, which it reads every 30 s and before each request; the request due goes at the first reading that is true;
+- a request with no answer after 120 s is given up as a failure, code `-10000`, and cancelled; an answer to it that still comes is dropped, as each answer carries its request's number. No wait is ever longer than 5 minutes, so a clock set back does not hold the next request up.
 
-Closing the app stops its requests. The timeline is checked before anything reads it (`source/Trip.mc`): every field the app reads must be there and of its type, its times within the contract's (from 2020 on), or the answer is a failure; so must `refreshAt`, or it counts as absent. A timeline of a format version the app does not know shows no trip, and *Update the app*.
+Closing the app stops its requests. A `200` with a usable `refreshAt` and no `timeline` key at all counts as no active trip too, in case Garmin Connect drops a key whose value is null (the simulator keeps it; a watch is not yet checked). The timeline is checked before anything reads it (`source/Trip.mc`): every field the app reads must be there and of its type, its times within the contract's (from 2020 on), or the answer is a failure; so must `refreshAt`, or it counts as absent. A timeline of a format version the app does not know shows no trip, and *Update the app*.
 
 ## The screen
 
@@ -31,7 +32,7 @@ Closing the app stops its requests. The timeline is checked before anything read
 | Paired, a trip | The first ride's line and direction; its expected departure, boarding stop and platform; the last ride's expected arrival and alighting stop; the number of changes; the data's age in minutes, from `fetchedAt` |
 | Paired, no trip | *Jazda*, and after a pairing in this session, *Paired with* the companion's label |
 
-Under it, the status line, when there is something to say: *Offline*, *No answer (code)* after a failure (the code is the HTTP status, or the system's negative code), *Loading the trip*, *Getting a code*, *Enter it in the web app*, *No active trip*, *Update the app*. Then the version, and with *Debug info* on, the commit.
+Under it, the status line, when there is something to say: *Offline*, *Failed (code)* after a failure (the HTTP status, the system's negative code, or `-10000` for no answer), *Loading the trip*, *Getting a code*, *Enter it in the web app*, *No active trip*, *Update the app*. Then the version, and with *Debug info* on, the commit.
 
 ## Its log
 
