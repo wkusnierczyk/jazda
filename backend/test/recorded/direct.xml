@@ -1,0 +1,361 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sample data, written by hand in the shape of an OJP 2.0 answer from opentransportdata.swiss:
+     the stops, references, lines and times are invented (docs/development.md). -->
+<OJP xmlns:siri="http://www.siri.org.uk/siri" xmlns="http://www.vdv.de/ojp" version="2.0">
+  <OJPResponse>
+    <siri:ServiceDelivery>
+      <siri:ResponseTimestamp>2026-03-12T06:58:00.2716533+01:00</siri:ResponseTimestamp>
+      <siri:ProducerRef>SAMPLE</siri:ProducerRef>
+      <OJPTripDelivery>
+        <siri:ResponseTimestamp>2026-03-12T06:58:00.2716533+01:00</siri:ResponseTimestamp>
+        <siri:RequestMessageRef>sample-request-direct</siri:RequestMessageRef>
+        <siri:DefaultLanguage>de</siri:DefaultLanguage>
+        <CalcTime>412</CalcTime>
+        <TripResponseContext>
+          <Places>
+            <Place>
+              <StopPlace>
+                <StopPlaceRef>sample:2101</StopPlaceRef>
+                <StopPlaceName>
+                  <Text xml:lang="de">Seewil</Text>
+                </StopPlaceName>
+              </StopPlace>
+              <Name>
+                <Text xml:lang="de">Seewil</Text>
+              </Name>
+              <GeoPosition>
+                <siri:Longitude>8.41277</siri:Longitude>
+                <siri:Latitude>47.21034</siri:Latitude>
+              </GeoPosition>
+            </Place>
+            <Place>
+              <StopPoint>
+                <siri:StopPointRef>sample:2101:2</siri:StopPointRef>
+                <StopPointName>
+                  <Text xml:lang="de">Seewil</Text>
+                </StopPointName>
+                <ParentRef>sample:2101</ParentRef>
+              </StopPoint>
+              <Name>
+                <Text xml:lang="de">Seewil</Text>
+              </Name>
+              <GeoPosition>
+                <siri:Longitude>8.41277</siri:Longitude>
+                <siri:Latitude>47.21034</siri:Latitude>
+              </GeoPosition>
+            </Place>
+            <Place>
+              <StopPoint>
+                <siri:StopPointRef>sample:2102:1</siri:StopPointRef>
+                <StopPointName>
+                  <Text xml:lang="de">Lindmatt</Text>
+                </StopPointName>
+                <ParentRef>sample:2102</ParentRef>
+              </StopPoint>
+              <Name>
+                <Text xml:lang="de">Lindmatt</Text>
+              </Name>
+              <GeoPosition>
+                <siri:Longitude>8.45106</siri:Longitude>
+                <siri:Latitude>47.22918</siri:Latitude>
+              </GeoPosition>
+            </Place>
+            <Place>
+              <StopPoint>
+                <siri:StopPointRef>sample:2103:1</siri:StopPointRef>
+                <StopPointName>
+                  <Text xml:lang="de">Talmatt</Text>
+                </StopPointName>
+                <ParentRef>sample:2103</ParentRef>
+              </StopPoint>
+              <Name>
+                <Text xml:lang="de">Talmatt</Text>
+              </Name>
+              <GeoPosition>
+                <siri:Longitude>8.49352</siri:Longitude>
+                <siri:Latitude>47.25440</siri:Latitude>
+              </GeoPosition>
+            </Place>
+            <Place>
+              <StopPlace>
+                <StopPlaceRef>sample:2103</StopPlaceRef>
+                <StopPlaceName>
+                  <Text xml:lang="de">Talmatt</Text>
+                </StopPlaceName>
+              </StopPlace>
+              <Name>
+                <Text xml:lang="de">Talmatt</Text>
+              </Name>
+              <GeoPosition>
+                <siri:Longitude>8.49352</siri:Longitude>
+                <siri:Latitude>47.25440</siri:Latitude>
+              </GeoPosition>
+            </Place>
+          </Places>
+        </TripResponseContext>
+        <TripResult>
+          <Id>ID-SAMPLE-DIRECT-1</Id>
+          <Trip>
+            <Id>ID-SAMPLE-DIRECT-1</Id>
+            <Duration>PT23M</Duration>
+            <StartTime>2026-03-12T06:06:00Z</StartTime>
+            <EndTime>2026-03-12T06:29:00Z</EndTime>
+            <Transfers>0</Transfers>
+            <Leg>
+              <Id>1</Id>
+              <Duration>PT6M</Duration>
+              <ContinuousLeg>
+                <LegStart>
+                  <GeoPosition>
+                    <siri:Longitude>8.39954</siri:Longitude>
+                    <siri:Latitude>47.20711</siri:Latitude>
+                  </GeoPosition>
+                  <Name>
+                    <Text xml:lang="de">Rainweg 4, Seewil</Text>
+                  </Name>
+                </LegStart>
+                <LegEnd>
+                  <siri:StopPointRef>sample:2101:2</siri:StopPointRef>
+                  <Name>
+                    <Text xml:lang="de">Seewil</Text>
+                  </Name>
+                </LegEnd>
+                <Service>
+                  <PersonalMode>foot</PersonalMode>
+                </Service>
+                <TimeWindowStart>2026-03-12T06:06:00Z</TimeWindowStart>
+                <TimeWindowEnd>2026-03-12T06:12:00Z</TimeWindowEnd>
+                <Duration>PT6M</Duration>
+                <Length>410</Length>
+                <LegTrack>
+                  <TrackSection>
+                    <TrackSectionStart>
+                      <Name>
+                        <Text xml:lang="de">Sample track start</Text>
+                      </Name>
+                    </TrackSectionStart>
+                    <Duration>PT6M</Duration>
+                  </TrackSection>
+                </LegTrack>
+              </ContinuousLeg>
+            </Leg>
+            <Leg>
+              <Id>2</Id>
+              <Duration>PT17M</Duration>
+              <TimedLeg>
+                <LegBoard>
+                  <siri:StopPointRef>sample:2101:2</siri:StopPointRef>
+                  <StopPointName>
+                    <Text xml:lang="de">Seewil</Text>
+                  </StopPointName>
+                  <PlannedQuay>
+                    <Text xml:lang="de">2</Text>
+                  </PlannedQuay>
+                  <EstimatedQuay>
+                    <Text xml:lang="de">2</Text>
+                  </EstimatedQuay>
+                  <ServiceDeparture>
+                    <TimetabledTime>2026-03-12T06:12:00Z</TimetabledTime>
+                    <EstimatedTime>2026-03-12T06:14:00Z</EstimatedTime>
+                  </ServiceDeparture>
+                  <Order>4</Order>
+                </LegBoard>
+                <LegIntermediate>
+                  <siri:StopPointRef>sample:2102:1</siri:StopPointRef>
+                  <StopPointName>
+                    <Text xml:lang="de">Lindmatt</Text>
+                  </StopPointName>
+                  <ServiceArrival>
+                    <TimetabledTime>2026-03-12T06:19:00Z</TimetabledTime>
+                    <EstimatedTime>2026-03-12T06:21:00Z</EstimatedTime>
+                  </ServiceArrival>
+                  <ServiceDeparture>
+                    <TimetabledTime>2026-03-12T06:20:00Z</TimetabledTime>
+                    <EstimatedTime>2026-03-12T06:22:00Z</EstimatedTime>
+                  </ServiceDeparture>
+                  <Order>5</Order>
+                </LegIntermediate>
+                <LegAlight>
+                  <siri:StopPointRef>sample:2103:1</siri:StopPointRef>
+                  <StopPointName>
+                    <Text xml:lang="de">Talmatt</Text>
+                  </StopPointName>
+                  <PlannedQuay>
+                    <Text xml:lang="de">1</Text>
+                  </PlannedQuay>
+                  <EstimatedQuay>
+                    <Text xml:lang="de">1</Text>
+                  </EstimatedQuay>
+                  <ServiceArrival>
+                    <TimetabledTime>2026-03-12T06:27:00Z</TimetabledTime>
+                    <EstimatedTime>2026-03-12T06:29:00Z</EstimatedTime>
+                  </ServiceArrival>
+                  <Order>6</Order>
+                </LegAlight>
+                <Service>
+                  <OperatingDayRef>2026-03-12</OperatingDayRef>
+                  <JourneyRef>sample:journey:S23:1704</JourneyRef>
+                  <siri:LineRef>sample:S23</siri:LineRef>
+                  <siri:DirectionRef>H</siri:DirectionRef>
+                  <Mode>
+                    <PtMode>rail</PtMode>
+                    <Name>
+                      <Text xml:lang="de">Train</Text>
+                    </Name>
+                    <ShortName>
+                      <Text xml:lang="de">S</Text>
+                    </ShortName>
+                  </Mode>
+                  <PublishedServiceName>
+                    <Text xml:lang="de">S23</Text>
+                  </PublishedServiceName>
+                  <Attribute>
+                    <UserText>
+                      <Text xml:lang="de">Sample note: not read by the compaction</Text>
+                    </UserText>
+                    <Code>A__XX</Code>
+                  </Attribute>
+                  <siri:OperatorRef>sample:op1</siri:OperatorRef>
+                  <DestinationText>
+                    <Text xml:lang="de">Talmatt</Text>
+                  </DestinationText>
+                </Service>
+              </TimedLeg>
+            </Leg>
+          </Trip>
+        </TripResult>
+        <TripResult>
+          <Id>ID-SAMPLE-DIRECT-2</Id>
+          <Trip>
+            <Id>ID-SAMPLE-DIRECT-2</Id>
+            <Duration>PT21M</Duration>
+            <StartTime>2026-03-12T06:36:00Z</StartTime>
+            <EndTime>2026-03-12T06:57:00Z</EndTime>
+            <Transfers>0</Transfers>
+            <Leg>
+              <Id>1</Id>
+              <Duration>PT6M</Duration>
+              <ContinuousLeg>
+                <LegStart>
+                  <GeoPosition>
+                    <siri:Longitude>8.39954</siri:Longitude>
+                    <siri:Latitude>47.20711</siri:Latitude>
+                  </GeoPosition>
+                  <Name>
+                    <Text xml:lang="de">Rainweg 4, Seewil</Text>
+                  </Name>
+                </LegStart>
+                <LegEnd>
+                  <siri:StopPointRef>sample:2101:2</siri:StopPointRef>
+                  <Name>
+                    <Text xml:lang="de">Seewil</Text>
+                  </Name>
+                </LegEnd>
+                <Service>
+                  <PersonalMode>foot</PersonalMode>
+                </Service>
+                <TimeWindowStart>2026-03-12T06:36:00Z</TimeWindowStart>
+                <TimeWindowEnd>2026-03-12T06:42:00Z</TimeWindowEnd>
+                <Duration>PT6M</Duration>
+                <Length>410</Length>
+                <LegTrack>
+                  <TrackSection>
+                    <TrackSectionStart>
+                      <Name>
+                        <Text xml:lang="de">Sample track start</Text>
+                      </Name>
+                    </TrackSectionStart>
+                    <Duration>PT6M</Duration>
+                  </TrackSection>
+                </LegTrack>
+              </ContinuousLeg>
+            </Leg>
+            <Leg>
+              <Id>2</Id>
+              <Duration>PT15M</Duration>
+              <TimedLeg>
+                <LegBoard>
+                  <siri:StopPointRef>sample:2101:2</siri:StopPointRef>
+                  <StopPointName>
+                    <Text xml:lang="de">Seewil</Text>
+                  </StopPointName>
+                  <PlannedQuay>
+                    <Text xml:lang="de">2</Text>
+                  </PlannedQuay>
+                  <EstimatedQuay>
+                    <Text xml:lang="de">2</Text>
+                  </EstimatedQuay>
+                  <ServiceDeparture>
+                    <TimetabledTime>2026-03-12T06:42:00Z</TimetabledTime>
+                    <EstimatedTime>2026-03-12T06:42:00Z</EstimatedTime>
+                  </ServiceDeparture>
+                  <Order>4</Order>
+                </LegBoard>
+                <LegIntermediate>
+                  <siri:StopPointRef>sample:2102:1</siri:StopPointRef>
+                  <StopPointName>
+                    <Text xml:lang="de">Lindmatt</Text>
+                  </StopPointName>
+                  <ServiceArrival>
+                    <TimetabledTime>2026-03-12T06:49:00Z</TimetabledTime>
+                    <EstimatedTime>2026-03-12T06:49:00Z</EstimatedTime>
+                  </ServiceArrival>
+                  <ServiceDeparture>
+                    <TimetabledTime>2026-03-12T06:50:00Z</TimetabledTime>
+                    <EstimatedTime>2026-03-12T06:50:00Z</EstimatedTime>
+                  </ServiceDeparture>
+                  <Order>5</Order>
+                </LegIntermediate>
+                <LegAlight>
+                  <siri:StopPointRef>sample:2103:1</siri:StopPointRef>
+                  <StopPointName>
+                    <Text xml:lang="de">Talmatt</Text>
+                  </StopPointName>
+                  <PlannedQuay>
+                    <Text xml:lang="de">1</Text>
+                  </PlannedQuay>
+                  <EstimatedQuay>
+                    <Text xml:lang="de">1</Text>
+                  </EstimatedQuay>
+                  <ServiceArrival>
+                    <TimetabledTime>2026-03-12T06:57:00Z</TimetabledTime>
+                    <EstimatedTime>2026-03-12T06:57:00Z</EstimatedTime>
+                  </ServiceArrival>
+                  <Order>6</Order>
+                </LegAlight>
+                <Service>
+                  <OperatingDayRef>2026-03-12</OperatingDayRef>
+                  <JourneyRef>sample:journey:S23:1706</JourneyRef>
+                  <siri:LineRef>sample:S23</siri:LineRef>
+                  <siri:DirectionRef>H</siri:DirectionRef>
+                  <Mode>
+                    <PtMode>rail</PtMode>
+                    <Name>
+                      <Text xml:lang="de">Train</Text>
+                    </Name>
+                    <ShortName>
+                      <Text xml:lang="de">S</Text>
+                    </ShortName>
+                  </Mode>
+                  <PublishedServiceName>
+                    <Text xml:lang="de">S23</Text>
+                  </PublishedServiceName>
+                  <Attribute>
+                    <UserText>
+                      <Text xml:lang="de">Sample note: not read by the compaction</Text>
+                    </UserText>
+                    <Code>A__XX</Code>
+                  </Attribute>
+                  <siri:OperatorRef>sample:op1</siri:OperatorRef>
+                  <DestinationText>
+                    <Text xml:lang="de">Talmatt</Text>
+                  </DestinationText>
+                </Service>
+              </TimedLeg>
+            </Leg>
+          </Trip>
+        </TripResult>
+      </OJPTripDelivery>
+    </siri:ServiceDelivery>
+  </OJPResponse>
+</OJP>

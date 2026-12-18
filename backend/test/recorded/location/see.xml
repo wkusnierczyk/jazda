@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sample data, written by hand in the shape of an OJP 2.0 answer from opentransportdata.swiss
+     to a LocationInformationRequest for "See": the stops and references are invented. -->
+<OJP xmlns:siri="http://www.siri.org.uk/siri" xmlns="http://www.vdv.de/ojp" version="2.0">
+  <OJPResponse>
+    <siri:ServiceDelivery>
+      <siri:ResponseTimestamp>2026-03-12T06:57:12.4063772+01:00</siri:ResponseTimestamp>
+      <siri:ProducerRef>SAMPLE</siri:ProducerRef>
+      <OJPLocationInformationDelivery>
+        <siri:ResponseTimestamp>2026-03-12T06:57:12.4065242+01:00</siri:ResponseTimestamp>
+        <siri:RequestMessageRef>sample-request-see</siri:RequestMessageRef>
+        <siri:DefaultLanguage>de</siri:DefaultLanguage>
+        <CalcTime>2</CalcTime>
+        <PlaceResult>
+          <Place>
+            <StopPlace>
+              <StopPlaceRef>sample:3101</StopPlaceRef>
+              <StopPlaceName>
+                <Text xml:lang="de">Seeburg</Text>
+              </StopPlaceName>
+              <PrivateCode>
+                <System>EFA</System>
+                <Value>990101</Value>
+              </PrivateCode>
+              <TopographicPlaceRef>sample:topo:31</TopographicPlaceRef>
+            </StopPlace>
+            <Name>
+              <Text xml:lang="de">Seeburg (Seeburg)</Text>
+            </Name>
+            <GeoPosition>
+              <siri:Longitude>8.21477</siri:Longitude>
+              <siri:Latitude>47.10356</siri:Latitude>
+            </GeoPosition>
+            <Mode>
+              <PtMode>rail</PtMode>
+            </Mode>
+          </Place>
+          <Complete>true</Complete>
+          <Probability>1</Probability>
+        </PlaceResult>
+        <PlaceResult>
+          <Place>
+            <StopPlace>
+              <StopPlaceRef>sample:2101</StopPlaceRef>
+              <StopPlaceName>
+                <Text xml:lang="de">Seewil</Text>
+              </StopPlaceName>
+              <TopographicPlaceRef>sample:topo:21</TopographicPlaceRef>
+            </StopPlace>
+            <Name>
+              <Text xml:lang="de">Seewil (Seewil)</Text>
+            </Name>
+            <GeoPosition>
+              <siri:Longitude>8.41277</siri:Longitude>
+              <siri:Latitude>47.21034</siri:Latitude>
+            </GeoPosition>
+            <Mode>
+              <PtMode>rail</PtMode>
+            </Mode>
+            <Mode>
+              <PtMode>bus</PtMode>
+            </Mode>
+          </Place>
+          <Complete>true</Complete>
+          <Probability>0.865</Probability>
+        </PlaceResult>
+        <PlaceResult>
+          <Place>
+            <TopographicPlace>
+              <TopographicPlaceCode>sample:topo:21</TopographicPlaceCode>
+              <TopographicPlaceName>
+                <Text xml:lang="de">Seewil</Text>
+              </TopographicPlaceName>
+            </TopographicPlace>
+            <Name>
+              <Text xml:lang="de">Seewil</Text>
+            </Name>
+            <GeoPosition>
+              <siri:Longitude>8.41301</siri:Longitude>
+              <siri:Latitude>47.21011</siri:Latitude>
+            </GeoPosition>
+          </Place>
+          <Complete>true</Complete>
+          <Probability>0.5</Probability>
+        </PlaceResult>
+      </OJPLocationInformationDelivery>
+    </siri:ServiceDelivery>
+  </OJPResponse>
+</OJP>

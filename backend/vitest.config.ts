@@ -7,6 +7,8 @@ export default defineConfig({
   plugins: [
     cloudflareTest({
       wrangler: { configPath: "./wrangler.jsonc" },
+      // A fake key: the tests answer every call to OJP themselves (test/ojp.ts).
+      miniflare: { bindings: { OJP_API_KEY: "test-key-not-a-real-one" } },
     }),
   ],
 });

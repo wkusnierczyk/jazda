@@ -23,7 +23,7 @@ import {
   tokenUserId,
 } from "./secrets";
 import type { Pairings } from "./pairings";
-import type { Enrollment, User } from "./user";
+import type { Enrollment, UserLimit, User } from "./user";
 
 // The pairing and device endpoints (docs/api.md). Every request body is read
 // before anything is looked up, and every time that matters is taken inside
@@ -43,22 +43,27 @@ function unauthorized(): Response {
   return error(401, "unauthorized", { "www-authenticate": 'Bearer realm="jazda"' });
 }
 
-interface Caller {
+export interface Caller {
   userId: string;
   tokenHash: string;
   device: Device;
 }
 
 /**
- * The device the request's token belongs to, counted against its limit; a
- * response when there is none or it is over its limit.
+ * The device the request's token belongs to, counted against its limit and
+ * against `extra` when given; a response when there is none or it is over a
+ * limit.
  */
-async function authenticate(request: Request, env: Env): Promise<Caller | Response> {
+export async function authenticate(
+  request: Request,
+  env: Env,
+  extra?: UserLimit,
+): Promise<Caller | Response> {
   const token = bearerToken(request);
   const userId = token === null ? null : tokenUserId(token);
   if (token === null || userId === null) return unauthorized();
   const tokenHash = await sha256(token);
-  const result = await users(env, userId).authorize(tokenHash);
+  const result = await users(env, userId).authorize(tokenHash, extra);
   switch (result.status) {
     case "ok":
       return { userId, tokenHash, device: result.device };

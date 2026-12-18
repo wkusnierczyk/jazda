@@ -18,5 +18,9 @@
       { "name": "PAIRINGS", "class_name": "Pairings" }
     ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["User", "Pairings"] }]
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["User", "Pairings"] }],
+  // The open data API key, a Worker secret set by the owner (#15), never a
+  // var: `wrangler secret put OJP_API_KEY`. Named here so `wrangler types`
+  // types it; the tests bind a fake (vitest.config.ts).
+  "secrets": { "required": ["OJP_API_KEY"] }
 }

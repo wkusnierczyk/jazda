@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
-import { LAST_SEEN_RESOLUTION_MS, TOKEN_LIMIT } from "./config";
+import { LAST_SEEN_RESOLUTION_MS, type Limit, TOKEN_LIMIT } from "./config";
 import type { Device, DeviceKind } from "./devices";
-import { hit, RATE_LIMITS_SCHEMA } from "./limiter";
+import { hit, peek, RATE_LIMITS_SCHEMA } from "./limiter";
 
 /**
  * One user: the devices paired together, each with the hash of its token,
@@ -73,6 +73,17 @@ export interface Enrollment extends NewDevice {
 /** A companion that starts a new user, with its token's hash. */
 export interface NewCompanion extends NewDevice {
   tokenHash: string;
+}
+
+/**
+ * A limit of one kind of request across all of the user's devices, checked
+ * with the token's own: `name` keys its counter. Only devices of `kinds` make
+ * such requests; another's is left uncounted, for its caller to refuse.
+ */
+export interface UserLimit {
+  name: string;
+  limit: Limit;
+  kinds: readonly DeviceKind[];
 }
 
 export type Authorization =
@@ -169,10 +180,12 @@ export class User extends DurableObject<Env> {
   }
 
   /**
-   * The device a token belongs to, counted against its rate limit, with its
-   * `lastSeenAt` brought up to date.
+   * The device a token belongs to, counted against its rate limit, and
+   * against `extra` when given, with its `lastSeenAt` brought up to date. Both
+   * limits are checked before either counts, so a request either refuses
+   * costs nothing.
    */
-  authorize(tokenHash: string): Authorization {
+  authorize(tokenHash: string, extra?: UserLimit): Authorization {
     if (!this.hasSchema()) return { status: "unauthorized" };
     const now = Date.now();
     const row = this.sql
@@ -183,10 +196,17 @@ export class User extends DurableObject<Env> {
       )
       .toArray()[0];
     if (!row) return { status: "unauthorized" };
-    const verdict = hit(this.sql, `token:${tokenHash}`, TOKEN_LIMIT, now);
-    if (!verdict.allowed) {
-      return { status: "rate-limited", retryAfterSeconds: verdict.retryAfterSeconds };
+    const limits: [string, Limit][] = [[`token:${tokenHash}`, TOKEN_LIMIT]];
+    if (extra?.kinds.includes(row.kind as DeviceKind)) {
+      limits.push([`user:${extra.name}`, extra.limit]);
     }
+    for (const [key, limit] of limits) {
+      const verdict = peek(this.sql, key, limit, now);
+      if (!verdict.allowed) {
+        return { status: "rate-limited", retryAfterSeconds: verdict.retryAfterSeconds };
+      }
+    }
+    for (const [key, limit] of limits) hit(this.sql, key, limit, now);
     if (row.last_seen_at === null || now - row.last_seen_at >= LAST_SEEN_RESOLUTION_MS) {
       this.sql.exec("UPDATE devices SET last_seen_at = ? WHERE id = ?", now, row.id);
       row.last_seen_at = now;

@@ -9,7 +9,7 @@ The timeline is a list of legs (walk, ride, transfer); a ride has its stops, eac
 The timeline's shape is a contract between the backend that writes it and the tiers that read it, in [`contract/`](../contract/README.md):
 
 - [`contract/timeline.schema.json`](../contract/timeline.schema.json), the JSON Schema of format version 1, with every field name below fixed.
-- [`contract/fixtures/`](../contract/fixtures/), sample timelines: a direct ride, a trip with a transfer, and a leg without live data. The backend's tests produce them (from #20; they are written by hand until then) and the watch's tests parse them, so a change to the shape breaks both sides' tests at once.
+- [`contract/fixtures/`](../contract/fixtures/), sample timelines: a direct ride, a trip with a transfer, and a leg without live data. The backend's compaction writes them from recorded OJP answers (`npm run fixtures` in `backend/`) and its tests fail when they differ; the watch's tests parse them, so a change to the shape breaks both sides' tests at once.
 - `tools/check-contract.mjs`, which checks the fixtures against the schema and against the rules a schema cannot say: `cd tools && npm ci && npm run check-contract`.
 
 A change to the contract changes the schema, the fixtures, this page, the backend and the watch in one pull request. [`contract/README.md`](../contract/README.md) says who writes the fixtures and who reads them.
