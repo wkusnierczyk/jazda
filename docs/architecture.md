@@ -45,7 +45,7 @@ Every path the product depends on is a pull over HTTPS from a tier that is awake
 | Companion ↔ backend | HTTPS JSON | On edit; push token registration | None significant |
 | Backend → user | Push to the phone, mirrored to the watch by Garmin Connect | On transfer risk, cancellation, platform change | Needs the companion installed and notifications allowed |
 | Android app ↔ watch app | Connect IQ Mobile SDK messages | Only while the watch app is open | Background wake by phone message [is unreliable](https://forums.garmin.com/developer/connect-iq/f/discussion/433940/does-background-registerforphoneappmessageevent-actually-wake-a-watch-app-on-real-devices-fr265-ciq-5-2) on real devices |
-| Watch → user, secondary | Connect IQ notifications (System 8) | When the watch app or its background detects risk | They [don't enter the native notification list](https://forums.garmin.com/developer/connect-iq/f/discussion/406092/new-notifications-api/1909678) |
+| Watch → user, secondary | Connect IQ notifications (API level 5.1.0) | When the watch app or its background detects risk | They [don't enter the native notification list](https://forums.garmin.com/developer/connect-iq/f/discussion/406092/new-notifications-api/1909678) |
 
 Two decisions follow:
 
