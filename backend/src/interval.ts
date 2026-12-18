@@ -1,4 +1,4 @@
-import { REFRESH } from "./config";
+import { IDLE_INTERVAL_MS, REFRESH } from "./config";
 import type { Leg, Pair, Ride } from "./timeline";
 
 // When the trip monitor refreshes a trip next (docs/architecture.md, *The refresh interval*): a
@@ -52,6 +52,24 @@ function times(legs: Leg[]): Times | null {
 /** The expected last arrival, in milliseconds; `null` for a timeline without a ride's times. */
 export function lastArrival(legs: Leg[]): number | null {
   return times(legs)?.lastArr ?? null;
+}
+
+/**
+ * `IDLE_INTERVAL_MS` after `now` (milliseconds), in Unix seconds as the watch's read gives
+ * `refreshAt`: the watch's next fetch outside the monitored span, or before it when nothing comes
+ * sooner (`Trip.readWithRefresh`).
+ */
+export function idleRefreshAt(now: number): number {
+  return Math.ceil((now + IDLE_INTERVAL_MS) / 1000);
+}
+
+/**
+ * The start of the monitored span, `REFRESH.monitorBefore` the expected first departure, in
+ * milliseconds; `null` for a timeline without a ride's times.
+ */
+export function spanStart(legs: Leg[]): number | null {
+  const t = times(legs);
+  return t ? t.firstDep - REFRESH.monitorBefore : null;
 }
 
 /**

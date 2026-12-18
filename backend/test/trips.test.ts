@@ -2,7 +2,13 @@ import { env } from "cloudflare:workers";
 import { reset, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { budget } from "../src/budget";
-import { MAX_TRIPS, OJP_BUDGET, TRIP_GRACE_MS, TRIP_KEEP_MAX_MS } from "../src/config";
+import {
+  IDLE_INTERVAL_MS,
+  MAX_TRIPS,
+  OJP_BUDGET,
+  TRIP_GRACE_MS,
+  TRIP_KEEP_MAX_MS,
+} from "../src/config";
 import type { Timeline } from "../src/timeline";
 import { trips } from "../src/trip";
 import type { TripSummary } from "../src/user";
@@ -70,11 +76,17 @@ async function userWithTrip(active = true): Promise<{
   return { companion: companion.token, watch: watch.token, created };
 }
 
-/** The watch's read answers that no trip is active: a 200, not an error status. */
+/**
+ * The watch's read answers that no trip is active: a 200, not an error status, with the next
+ * fetch the idle interval from now, rounded up to the second.
+ */
 async function expectNoTrip(token: string): Promise<void> {
   const response = await call("/api/trips/active", { token });
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ timeline: null });
+  expect(await response.json()).toEqual({
+    timeline: null,
+    refreshAt: Math.ceil((Date.now() + IDLE_INTERVAL_MS) / 1000),
+  });
 }
 
 async function alarmOf(tripId: string): Promise<number | null> {
@@ -236,8 +248,16 @@ describe("GET /api/trips/active", () => {
     expect(sent).toHaveLength(0);
   });
 
-  it("answers 200 with no trip when none is active", async () => {
+  it("answers 200 with no trip when none is active, and the next fetch at the idle interval", async () => {
     const { watch } = await pairNewUser();
+    vi.setSystemTime(Date.parse(NOW) + 500);
+    const response = await call("/api/trips/active", { token: watch.token });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({
+      timeline: null,
+      refreshAt: Date.parse("2037-03-12T06:36:01Z") / 1000,
+    });
     await expectNoTrip(watch.token);
   });
 
