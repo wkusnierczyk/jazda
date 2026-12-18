@@ -11,7 +11,7 @@ jazda/
 ├── VERSION              the one version of the whole repository, MAJOR.MINOR.PATCH
 ├── CHANGELOG.md         one section per release
 ├── .nvmrc               the Node.js version of the npm tiers and CI
-├── tools/               repository scripts: check-version.sh, the version check; check-contract.mjs, the contract check
+├── tools/               repository scripts: check-version.sh, the version check, and its tests; check-contract.mjs, the contract check
 ├── contract/            the trip timeline, shared by every tier (#10)
 │   ├── timeline.schema.json
 │   └── fixtures/        sample timelines, invented times
@@ -38,7 +38,7 @@ jazda/
 The repository has one version, and a release names one state of every tier, the timeline contract included.
 
 - **Where it is written:** `VERSION` at the top, one line, `MAJOR.MINOR.PATCH`. The tag is `v` and that version, on `main`; `CHANGELOG.md` has a section `## MAJOR.MINOR.PATCH -- YYYY-MM-DD` for it.
-- **How each tier carries it:** each tier's own version field holds the same string, so that each tier's tools see it; Android's `versionCode` is the one number, computed from it. `tools/check-version.sh` fails CI when a field differs from `VERSION`, when `MINOR` or `PATCH` is 100 or more, or when the `versionCode` differs from its formula (#19).
+- **How each tier carries it:** each tier's own version field holds the same string, so that each tier's tools see it; Android's `versionCode` is the one number, computed from it. `tools/check-version.sh` fails CI when a field differs from `VERSION`, when `MINOR` or `PATCH` is 100 or more (or `MAJOR` 10000 or more), or when the `versionCode` differs from its formula (#19); Android's two fields are read as literals on lines of their own, comments skipped, and an expression in their place fails. It checks the npm tiers' lockfiles too, whose `version` npm writes from `package.json`, and fails when it finds no field at all; it runs on macOS and Linux with `sh` and `python3`, from anywhere in the checkout. `tools/test-check-version.sh` runs it on made-up trees, in step and out of step, so that a refusal that stopped refusing shows.
 
   | Tier | Field |
   |:--|:--|
@@ -98,9 +98,21 @@ Each command runs from the tier's directory.
 
 ### In CI
 
-| Runs on | What |
-|:--|:--|
-| Linux runner | `npm ci`, `npm run lint`, `npm run build`, `npm test` for `backend` and `web`; the version check; `npm ci` and `npm run check-contract` in `tools/` |
-| Linux, in the tester image | `make build` for every product of each watch tier's manifest; `make test` for every product of each watch tier's manifest, the fenix 7X once it joins them ([`decisions.md`](decisions.md), 2026-12-18); `make export` |
-| Linux runner, once `android/` exists | `./gradlew assembleDebug`, `./gradlew test` |
-| Not in CI | the simulator's window, sideloading, the signed store bundle, the backend's deploy and its Cloudflare credentials, anything that needs the API key |
+One workflow, [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), runs on every push to `main` and to a `dev-*` release branch and on every pull request; a newer push to the same branch or pull request cancels the run it supersedes. It holds no secret: no API key, no Cloudflare credentials, no developer key. Its token reads the repository, and the watch jobs' token also pulls the tester image.
+
+| Job | Runs on | What |
+|:--|:--|:--|
+| `changes` | Linux runner | whether a pull request changes more than documentation (below) |
+| `contract` | Linux runner, Node.js of `.nvmrc` | `npm ci` and `npm run check-contract` in `tools/` |
+| `version` | Linux runner | `tools/test-check-version.sh`, then `tools/check-version.sh` |
+| `backend` | Linux runner, Node.js of `.nvmrc` | `npm ci`, `npm run lint`, `npm run build`, `npm test` in `backend/`; Wrangler's banner and metrics off, nothing deployed |
+| `watch-app products` | Linux runner | reads the products from `watch/app/manifest.xml`, the one list of them, for the two jobs below |
+| `watch-app` | Linux, in the tester image | `make check-help`; `make build` for every product of the manifest, one after another; `make export`, checking that it stamps the version and a clean commit |
+| `watch-app tests (<product>)` | Linux, in the tester image, under a virtual display | `make test`, one job per product of the manifest; the fenix 7X joins with it ([`decisions.md`](decisions.md), 2026-12-18) |
+| not in CI | | the simulator's window, sideloading, the signed store bundle, the backend's deploy and its Cloudflare credentials, anything that needs the API key |
+
+- **Documentation alone**: a pull request whose every changed file is under `docs/` or a `*.md` at the top runs `contract` and `version` only, since its code is the base's, which the push that moved the base built and tested; `contract` still runs, as it reads `docs/trip-timeline.md`. A push to `main` or `dev-*` runs everything. An empty diff counts as code.
+- **A later tier joins with its scaffold**, in its own pull request: the web app (#18) by adding `web` to the npm tiers' matrix, which runs the same four commands in `web/`; the watch face by the watch-app jobs again for `watch/face`; the Android app by a job running `./gradlew assembleDebug` and `./gradlew test` on the runner.
+- **The tester image** is pinned by digest, the tag in a comment beside it; the watch jobs pin the same one and are bumped together. It carries every tool the jobs use, so they install nothing: each checks that its tools are there and names a missing one. The image is a private package, so the repository needs read access to it, granted once in the package's settings (*Manage Actions access*); without it the pull fails with `403 Forbidden`.
+- **A fork's pull request** runs the jobs on the runner only: it cannot pull the private image, so the watch jobs are skipped for it.
+- **Actions** are pinned to commit SHAs, the release in a comment beside each.
