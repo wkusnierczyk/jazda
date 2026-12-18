@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<!-- The watch app (#16). The products and minApiLevel are docs/decisions.md's (2026-12-18): the epix 2
+     Pro in its three sizes, at 5.2.0; the fenix 7X joins with its layouts. version is the repository's
+     one version, VERSION at the top, set only by the release PR (docs/development.md, One version).
+     Communications is for the backend's fetch through Garmin Connect (#24); nothing else is asked for. -->
+<iq:manifest version="3" xmlns:iq="http://www.garmin.com/xml/connectiq">
+    <iq:application id="f33fdb7a-13bb-4993-85d6-60e8217be728" type="watch-app" name="@Strings.AppName" entry="JazdaApp" version="0.0.0" launcherIcon="@Drawables.LauncherIcon" minApiLevel="5.2.0">
+        <iq:products>
+            <iq:product id="epix2pro42mm"/>
+            <iq:product id="epix2pro47mm"/>
+            <iq:product id="epix2pro51mm"/>
+        </iq:products>
+        <iq:permissions>
+            <iq:uses-permission id="Communications"/>
+        </iq:permissions>
+        <iq:languages>
+            <iq:language>eng</iq:language>
+        </iq:languages>
+        <iq:barrels/>
+    </iq:application>
+</iq:manifest>

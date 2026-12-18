@@ -1,0 +1,5 @@
+# The phone link (source/Link.mc's (:phone) functions: the backend's fetch through Garmin Connect and
+# its refresh timer, #24) is in every build but the unit tests'. The Makefile puts this file last for
+# make build, run, sideload and export, and test.jungle in its place for make test. APPEND, never
+# replace: the earlier files' exclusions hold.
+base.excludeAnnotations = $(base.excludeAnnotations);nophone
