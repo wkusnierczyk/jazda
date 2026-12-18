@@ -96,16 +96,17 @@ export function stringField(body: Record<string, unknown>, name: string): string
 
 /**
  * An optional device label: trimmed, 1 to `LABEL_MAX_LENGTH` UTF-16 code
- * units, no control or format characters; `fallback` when absent.
+ * units, nothing invisible or unprintable; `fallback` when absent.
  */
 export function labelField(body: Record<string, unknown>, fallback: string): string {
   const value = body["label"];
   if (value === undefined) return fallback;
   if (typeof value !== "string") throw badRequest("label must be a string");
   const label = value.trim();
-  // Control and format characters (bidi overrides, zero-width marks) could
-  // make one label pass for another, or show as junk in a watch font.
-  if (label.length === 0 || label.length > LABEL_MAX_LENGTH || /[\p{Cc}\p{Cf}]/u.test(label)) {
+  // Control, format, private-use, unassigned and surrogate code points, and
+  // line and paragraph separators, could make one label pass for another,
+  // break it over lines, or show as junk in a watch font.
+  if (label.length === 0 || label.length > LABEL_MAX_LENGTH || /[\p{C}\p{Zl}\p{Zp}]/u.test(label)) {
     throw badRequest(`label must be 1 to ${String(LABEL_MAX_LENGTH)} printable characters`);
   }
   return label;

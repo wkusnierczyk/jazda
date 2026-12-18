@@ -4,11 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CLAIM_WINDOW_MS,
   CODE_TTL_MS,
+  MAX_LIVE_PAIRINGS,
   PAIRING_CREATE_LIMIT,
   PAIRING_REDEEM_FAILURE_LIMIT,
   PAIRING_REDEEM_LIMIT,
 } from "../src/config";
 import type { Pairings } from "../src/pairings";
+import { User } from "../src/user";
 import { randomId, sha256 } from "../src/secrets";
 import {
   base,
@@ -68,6 +70,9 @@ describe("POST /api/pairings", () => {
 
   it("refuses a label that is empty, too long or not printable", async () => {
     for (const label of [
+      "Sample\u2028watch",
+      "Sample\ud800watch",
+      "Sample\ue000watch",
       "  ",
       "x".repeat(41),
       "Sample\nwatch",
@@ -159,6 +164,29 @@ describe("POST /api/pairings", () => {
     });
     expect(refused.status).toBe(429);
     await createPairing("2001:db8:5:7::1");
+  });
+
+  it("refuses a code while too many are in flight, without using up the address's allowance", async () => {
+    await runInDurableObject(pairingsObject(), async (instance) => {
+      for (let i = 0; i < MAX_LIVE_PAIRINGS; i++) {
+        const created = await instance.create({
+          claimHash: String(i),
+          deviceId: randomId(16),
+          kind: "watch-app",
+          label: "Sample watch",
+          ip: `203.0.113.${String(i % 250)}/${String(i)}`,
+        });
+        expect(created.status).toBe("created");
+      }
+    });
+    const address = freshAddress();
+    for (let i = 0; i < PAIRING_CREATE_LIMIT.requests + 2; i++) {
+      const busy = await call("/api/pairings", { body: { kind: "watch-app" }, address });
+      expect(busy.status).toBe(503);
+      expect(busy.headers.get("retry-after")).toBe("60");
+    }
+    vi.setSystemTime(start.getTime() + CODE_TTL_MS);
+    await createPairing(address);
   });
 
   it("answers only POST", async () => {
@@ -388,7 +416,7 @@ describe("the claim flow", () => {
     expect((await redeem(pairing.code)).status).toBe(201);
   });
 
-  it("ends the pairing when the enrollment is refused after the code was reserved", async () => {
+  it("gives the code back when the enrollment is refused after it was reserved", async () => {
     const { companion } = await pairNewUser();
     const userId = companion.token.split(".")[1] ?? "";
     const pairing = await createPairing();
@@ -411,9 +439,29 @@ describe("the claim flow", () => {
       await sha256(`${companion.token}x`),
     );
     expect(enrolled).toBe(false);
-    await pairingsObject().cancel(pairing.code);
-    expect((await claim(pairing.claimSecret)).status).toBe(404);
-    expect((await redeem(pairing.code)).status).toBe(404);
+    await pairingsObject().release(pairing.code);
+    const polled = await claim(pairing.claimSecret);
+    expect(await polled.json()).toMatchObject({ status: "pending" });
+    // The owner's own companion can still redeem it.
+    expect((await redeem(pairing.code)).status).toBe(201);
+    expect((await claim(pairing.claimSecret)).status).toBe(200);
+  });
+
+  it("gives the code back, and answers in JSON, when the enrollment fails", async () => {
+    const start_ = vi.spyOn(User.prototype, "start").mockImplementation(() => {
+      throw new Error("sample storage failure");
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const pairing = await createPairing();
+    const failed = await redeem(pairing.code);
+    expect(failed.status).toBe(503);
+    expect(failed.headers.get("cache-control")).toBe("no-store");
+    expect(await failed.json()).toEqual({ error: "pairing failed; try the code again" });
+    expect(start_).toHaveBeenCalled();
+    start_.mockRestore();
+    logged.mockRestore();
+    expect((await redeem(pairing.code)).status).toBe(201);
+    expect((await claim(pairing.claimSecret)).status).toBe(200);
   });
 
   it("refuses to enroll for a companion token that no longer stands", async () => {

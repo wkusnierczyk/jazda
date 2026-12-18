@@ -123,11 +123,14 @@ export class Pairings extends DurableObject<Env> {
     const now = Date.now();
     const result = this.ctx.storage.transactionSync((): CreateResult => {
       this.deleteExpired(now);
-      const verdict = hit(this.sql, `create:${address}`, PAIRING_CREATE_LIMIT, now);
+      // Checked before it counts, so a request refused as busy costs nothing.
+      const key = `create:${address}`;
+      const verdict = peek(this.sql, key, PAIRING_CREATE_LIMIT, now);
       if (!verdict.allowed)
         return { status: "rate-limited", retryAfterSeconds: verdict.retryAfterSeconds };
       const live = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM pairings").one().n;
       if (live >= MAX_LIVE_PAIRINGS) return { status: "busy" };
+      hit(this.sql, key, PAIRING_CREATE_LIMIT, now);
       let code = generateCode();
       while (this.sql.exec("SELECT 1 FROM pairings WHERE code = ?", code).toArray().length > 0) {
         code = generateCode();
@@ -255,9 +258,16 @@ export class Pairings extends DurableObject<Env> {
     );
   }
 
-  /** Ends a redeemed code whose watch could not be enrolled; its claim is then not found. */
-  cancel(code: string): void {
-    this.sql.exec("DELETE FROM pairings WHERE code = ? AND enrolled_at IS NULL", code);
+  /**
+   * Gives back a code whose watch could not be enrolled, so it can be redeemed
+   * again until the end of the window its redemption opened.
+   */
+  release(code: string): void {
+    this.sql.exec(
+      `UPDATE pairings SET user_id = NULL, companion_label = NULL, redeemed_at = NULL
+       WHERE code = ? AND enrolled_at IS NULL`,
+      code,
+    );
   }
 
   override async alarm(): Promise<void> {

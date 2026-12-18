@@ -22,7 +22,7 @@ The backend's HTTP interface, which the watch app and the companions call. Every
 | 405 | Wrong method |
 | 413 | Body over 1 KB |
 | 429 | Over a rate limit; wait `retry-after` seconds |
-| 503 | Too many pairings in flight; try again in `retry-after` seconds |
+| 503 | Too many pairings in flight, or a redemption that failed and gave its code back; try again in `retry-after` seconds |
 
 ## Identity without accounts
 
@@ -34,7 +34,7 @@ A **device** is one installation that holds a token: a watch app, a web app in o
 |:--|:--|
 | `id` | 22 characters, base64url; never reused |
 | `kind` | `watch-app` or `web-app`; more kinds are added, none renamed |
-| `label` | What the device called itself when it paired: 1 to 40 UTF-16 code units, no control or format characters (no bidi overrides or zero-width marks) |
+| `label` | What the device called itself when it paired: 1 to 40 UTF-16 code units, none of them invisible or unprintable: no control, format (bidi overrides, zero-width marks), private-use, unassigned or surrogate code points, and no line or paragraph separators |
 | `createdAt` | When it paired |
 | `lastSeenAt` | When it last made an authenticated request, to the minute; `null` until it has |
 
@@ -94,7 +94,7 @@ The watch app asks for a code. No token.
 }
 ```
 
-The watch shows `code` and keeps `claimSecret` to itself. `429` past 10 requests in 10 minutes from one address; `503` when 1,000 pairings are in flight, which no one address can reach alone (an IPv6 /64 counts as one address).
+The watch shows `code` and keeps `claimSecret` to itself. `429` past 10 requests in 10 minutes from one address; `503` when 1,000 pairings are in flight; a request refused as busy costs the address nothing. That cap keeps the odds of guessing a live code low, at a cost like the wrong-code limit's: whoever holds about a hundred addresses (an IPv6 /64 counts as one, but one subscriber often has a /56 or a /48) can keep it full and hold up new pairings for everyone while they do. Accepted for a backend run for a few users; a per-prefix cap is the remedy if it is ever needed.
 
 ### `POST /api/pairings/redeem`
 
@@ -118,7 +118,7 @@ A companion submits the code the watch shows.
 
 - **With a companion's token**, the watch joins that companion's user: `200` with `watch` only. A watch's token is `403`; an invalid one `401`, never a new user.
 
-The watch is listed among the devices once it has claimed its token, not before. `404` for a code that does not exist, expired or was used. `429` past 10 attempts in 10 minutes from one address, right or wrong; and for everyone, for the rest of a 10-minute window in which 500 wrong codes came in from all addresses together. That last limit bounds guessing from many addresses, at the cost of letting such guessing hold up pairing for everyone for those minutes.
+The watch is listed among the devices once it has claimed its token, not before. `404` for a code that does not exist, expired or was used. `503` when the watch could not be enrolled for a reason of the backend's own: the code is given back, and the same code can be submitted again. `429` past 10 attempts in 10 minutes from one address, right or wrong; and for everyone, for the rest of a 10-minute window in which 500 wrong codes came in from all addresses together. That last limit bounds guessing from many addresses, at the cost of letting such guessing hold up pairing for everyone for those minutes; one IPv6 subscriber with a /56 or /48 has enough /64s to reach it.
 
 ### `POST /api/pairings/claim`
 

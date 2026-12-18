@@ -1,5 +1,5 @@
 import { CLAIM_POLL_SECONDS } from "./config";
-import { type Device, isCompanionKind, isWatchKind } from "./devices";
+import { type CompanionKind, type Device, isCompanionKind, isWatchKind } from "./devices";
 import {
   bearerToken,
   clientAddress,
@@ -23,7 +23,7 @@ import {
   tokenUserId,
 } from "./secrets";
 import type { Pairings } from "./pairings";
-import type { User } from "./user";
+import type { Enrollment, User } from "./user";
 
 // The pairing and device endpoints (docs/api.md). Every request body is read
 // before anything is looked up, and every time that matters is taken inside
@@ -108,7 +108,8 @@ export async function createPairing(request: Request, env: Env): Promise<Respons
  *
  * Three steps: `Pairings` reserves the code, the user's object enrolls the
  * watch, `Pairings` marks the code enrolled. Until the last, the watch's
- * claim reads as pending, never as gone.
+ * claim reads as pending, never as gone. When the second step is refused or
+ * fails, the code is given back.
  */
 export async function redeemPairing(request: Request, env: Env): Promise<Response> {
   const body = await readObject(request);
@@ -145,14 +146,35 @@ export async function redeemPairing(request: Request, env: Env): Promise<Respons
     expiresAt: result.expiresAt,
   };
 
+  let enrolled: Response;
+  try {
+    enrolled = await enroll(env, userId, caller, kind, label, enrollment, watch);
+  } catch (thrown) {
+    // Nothing was enrolled, or nothing the companion heard of: the code goes
+    // back, so trying again works instead of reading as taken.
+    await pairings(env).release(code);
+    console.error("pairing enrollment failed", thrown);
+    return error(503, "pairing failed; try the code again", { "retry-after": "5" });
+  }
+  if (enrolled.status === 401) await pairings(env).release(code);
+  else await pairings(env).confirm(code);
+  return enrolled;
+}
+
+/** The second step of a redemption: the watch enrolled in the companion's user. */
+async function enroll(
+  env: Env,
+  userId: string,
+  caller: Caller | null,
+  kind: CompanionKind,
+  label: string,
+  enrollment: Enrollment,
+  watch: { id: string; kind: string; label: string },
+): Promise<Response> {
   if (caller) {
     // The token is checked again in the same transaction as the enrollment:
     // a companion revoked since it was authenticated enrolls nothing.
-    if (!(await users(env, userId).enroll(enrollment, caller.tokenHash))) {
-      await pairings(env).cancel(code);
-      return unauthorized();
-    }
-    await pairings(env).confirm(code);
+    if (!(await users(env, userId).enroll(enrollment, caller.tokenHash))) return unauthorized();
     return json({ watch });
   }
   const token = newToken(userId);
@@ -160,7 +182,6 @@ export async function redeemPairing(request: Request, env: Env): Promise<Respons
     { deviceId: randomId(ID_BYTES), kind, label, tokenHash: await sha256(token) },
     enrollment,
   );
-  await pairings(env).confirm(code);
   return json({ watch, device, token }, { status: 201 });
 }
 
