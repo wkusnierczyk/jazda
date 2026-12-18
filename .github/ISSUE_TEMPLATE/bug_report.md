@@ -24,7 +24,8 @@ What should happen instead.
 
 **Your trips and tickets**
 This issue is public. Please do not paste a real ticket, its QR code, or a photo or screenshot that
-shows one, nor a pairing code, device token or key. A trip says where and when you travel: a
+shows one, nor a pairing code, device token or key; check a log (the watch's, the browser console's)
+or a backend response for them before pasting it. A trip says where and when you travel: a
 description ("the transfer shows the wrong platform") is usually enough, and if the details matter,
 an invented trip that shows the problem does as well.
 
