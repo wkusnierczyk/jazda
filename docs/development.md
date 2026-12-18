@@ -34,13 +34,13 @@ jazda/
 The repository has one version, and a release names one state of every tier, the timeline contract included.
 
 - **Where it is written:** `VERSION` at the top, one line, `MAJOR.MINOR.PATCH`. The tag is `v` and that version, on `main`; `CHANGELOG.md` has a section `## MAJOR.MINOR.PATCH -- YYYY-MM-DD` for it.
-- **How each tier carries it:** each tier's own version field holds the same string, so that each tier's tools see it. A check fails CI when any differs from `VERSION` (#19).
+- **How each tier carries it:** each tier's own version field holds the same string, so that each tier's tools see it. A check fails CI when any differs from `VERSION`, Android's `versionCode` included (#19).
 
   | Tier | Field |
   |:--|:--|
   | Watch app, watch face | `version` on `<iq:application>` in the tier's `manifest.xml` |
   | Backend, web app | `version` in the tier's `package.json` |
-  | Android app | `versionName` in its Gradle build; `versionCode` derived from it |
+  | Android app | `versionName` in its Gradle build, and `versionCode` = `MAJOR` × 10000 + `MINOR` × 100 + `PATCH`, so `MINOR` and `PATCH` stay below 100 |
 
 - **Who changes it:** only the release's last pull request, `[DOCS] Release as X.Y.Z`, which sets every field and adds the `CHANGELOG.md` section. Until the first release every field reads `0.0.0`; the first scaffold to land adds `VERSION`. No field is ever ahead of the tag.
 - **The watch's version is a repository record.** Neither the store nor the watch reads the manifest's `version`, and an app has no call that returns its own version: a build that shows it on the watch writes it into a string resource at build time. The store's version is free text typed at upload, and is typed exactly as `VERSION`. If editions come (#6), every edition's manifest carries the one version too.
@@ -48,12 +48,12 @@ The repository has one version, and a release names one state of every tier, the
 
 ## Build and test
 
-Everything runs on macOS, the owner's machine. CI runs on Linux and runs every tier's build and tests (#19). Only what needs a screen or a watch stays local.
+Everything runs on macOS, the owner's machine. CI runs on Linux and runs the build and tests of every tier that exists (#19); a placeholder joins CI with its scaffold. Only what needs a screen, a watch, a phone or the API key stays local.
 
 | Tier | Toolchain | Build | Test | Local only |
 |:--|:--|:--|:--|:--|
 | `watch/app` | Connect IQ SDK, `make` | `make build` | `make test` | `make sim`, `make run`, `make sideload` |
-| `backend` | Node.js, npm, Wrangler | `npm run build` | `npm test` | `npm run dev`; the deploy (`wrangler deploy`) is the owner's |
+| `backend` | Node.js, npm, Wrangler | `npm run build` | `npm test` | `npm run dev`; `npm run deploy`, the owner's |
 | `web` | Node.js, npm | `npm run build` | `npm test` | `npm run dev` |
 | `watch/face` | as `watch/app` | the same targets | | |
 | `android` | Gradle | `./gradlew assembleDebug` | `./gradlew test` | installing on a phone |
@@ -70,7 +70,7 @@ Each command runs from the tier's directory.
 ### The npm tiers
 
 - **Node.js** is the LTS release named in the root `.nvmrc`, which both tiers and CI use. Each tier has its own `package.json` and lockfile; CI installs with `npm ci`.
-- **Scripts**, the same in both: `build` (type-check and bundle), `test`, `dev` (a local server), `lint`.
+- **Scripts**, the same in both: `build` (type-check and bundle), `test`, `dev` (a local server), `lint`; the backend adds `deploy`. Tools such as Wrangler are each tier's development dependencies, run through these scripts, never installed globally.
 - **The backend** runs in a local Workers runtime, not plain Node.js, for `dev` and for its tests. No test needs the open data API key: tests run on recorded sample responses. The key is a Worker secret (#15), and a local run against live data reads it from `backend/.dev.vars`, which is gitignored.
 - **The web app** talks only to the backend; its framework is #18's choice.
 
@@ -80,4 +80,5 @@ Each command runs from the tier's directory.
 |:--|:--|
 | Linux runner | `npm ci`, `npm run build`, `npm test` for `backend` and `web`; the version check |
 | Linux, in the tester image | `make build` for one product of each watch family, `make test` |
+| Linux runner, once `android/` exists | `./gradlew assembleDebug`, `./gradlew test` |
 | Not in CI | the simulator's window, sideloading, the backend's deploy, anything that needs the API key |
