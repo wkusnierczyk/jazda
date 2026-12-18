@@ -21,8 +21,10 @@ ROOT := $(shell cd ../.. && pwd)
 MAIN_CHECKOUT := $(shell d=$$(git -C "$(ROOT)" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && dirname "$$d")
 ## The developer key every local build signs with
 DEV_KEY  ?= $(or $(MAIN_CHECKOUT),$(ROOT))/../garmin-keys/developer_key
-# zsh leaves the ~ of DEV_KEY=~/... unexpanded, and the path is quoted below, so expand it here.
-KEY := $(patsubst ~/%,$(HOME)/%,$(DEV_KEY))
+# zsh leaves the ~ of DEV_KEY=~/... unexpanded, and the path is quoted below, so expand it here:
+# a leading ~/ only, anchored by a marker put in front, with subst, which unlike patsubst keeps a
+# run of spaces in the path as it is.
+KEY := $(subst @@KEY@@,,$(subst @@KEY@@~/,$(HOME)/,@@KEY@@$(DEV_KEY)))
 ## The product to build for, one of manifest.xml's
 DEVICE   ?= epix2pro47mm
 
@@ -254,11 +256,12 @@ export:
 	@mv "$(EXPORT_STAGE)/$(APP).iq" "$(EXPORT)" && rm -rf "$(EXPORT_STAGE)"
 	@echo "Export complete: $(EXPORT)"
 
-## Remove every build output, and the bundles export wrote [EXPORT_DIR]
+# export/, the default EXPORT_DIR, goes; a directory given as EXPORT_DIR is the caller's, and is
+# left as it is, since clean cannot tell what in it export wrote.
+## Remove every build output, the default export/ included
 clean:
 	@rm -Rf $(APP).prg $(APP)-settings.json $(APP).prg.debug.xml test_build* gen/ internal-mir/ external-mir/ \
 	  export/ $(STAMP_DIR)/
-	@rm -Rf "$(EXPORT_DIR)/.stage" && rm -f "$(EXPORT_DIR)"/$(APP)-*.iq
 	@echo "Clean complete."
 
 # The help is the "## " line above each target and ?= variable; tools/make-help.py (as in Matrix
