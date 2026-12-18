@@ -124,7 +124,7 @@ endef
 WAIT    ?= 300
 ## Seconds between sideload's looks for a watch
 EVERY   ?= 5
-## Attempts at detecting the watch, and at installing
+## Attempts at detecting the watch, installing, and creating its device log
 TRIES   ?= 6
 ## Seconds before the second attempt, doubled each time
 BACKOFF ?= 5

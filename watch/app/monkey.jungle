@@ -17,8 +17,9 @@ project.typecheck = 3
 base.sourcePath = source
 
 # The default resources, then the build's stamp (the Makefile's STAMP): AppVersion and AppCommit,
-# written by make before every build, replace the Unknown fallbacks in resources/strings. Gitignored;
-# a build outside make (monkey.jungle;phone.jungle), with no stamp, shows the fallbacks. A resource path that is not there is
-# skipped without a word.
+# written by make before every build, replace the Unknown fallbacks in resources/strings. Gitignored.
+# A build outside make (monkey.jungle;phone.jungle) shows the fallbacks when there is no stamp, and
+# the last make build's version and commit when there is one, whatever its own code: make clean
+# first. A resource path that is not there is skipped without a word.
 base.resourcePath = resources;resources-stamp
 

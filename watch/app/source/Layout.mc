@@ -4,8 +4,8 @@ import Toybox.Lang;
 module Layout {
 
     // The top of each line of a block of lines stacked with no gap, the block centred on a screen of
-    // the given height. The block's spare height is split with the odd pixel below. A block taller
-    // than the screen overflows it equally at the top and the bottom.
+    // the given height: half the spare height above it, half below, the odd pixel below. A block
+    // taller than the screen overflows it by half at each end, the odd pixel at the top.
     function centredTops(height as Number, heights as Array<Number>) as Array<Number> {
         var total = 0;
         for (var i = 0; i < heights.size(); i++) {
