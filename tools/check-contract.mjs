@@ -28,9 +28,17 @@ const validate = ajv.compile(JSON.parse(readFileSync(schemaPath, "utf8")));
 function rules(t) {
   const problems = [];
   let last = -Infinity; // the latest planned time so far, along the whole trip
+  let prevRide = -1; // the index of the ride before, if any
   t.legs.forEach((leg, i) => {
     const where = `legs[${i}]`;
     if (leg.kind === "ride") {
+      if (prevRide >= 0) {
+        const between = t.legs.slice(prevRide + 1, i).map((l) => l.kind);
+        if (between.length !== 1 || between[0] !== "transfer") {
+          problems.push(`${where}: two rides need exactly one transfer between them, not [${between.join(", ")}]`);
+        }
+      }
+      prevRide = i;
       const stops = leg.stops;
       let lastExpected = -Infinity; // the latest expected time so far, within this ride
       if (!stops[0].dep) problems.push(`${where}: the boarding stop has no dep`);
@@ -105,7 +113,7 @@ const fail = (line) => {
 
 const args = process.argv.slice(2);
 const files = args.length
-  ? args.map((f) => resolve(f))
+  ? args.map((f) => resolve(process.env.INIT_CWD ?? process.cwd(), f)) // npm runs scripts in tools/
   : readdirSync(fixturesDir)
       .filter((f) => f.endsWith(".json"))
       .sort()
@@ -164,6 +172,8 @@ if (args.length === 0) {
     "a margin larger than the time between": (t) => { t.legs[2].marginMin = 1440; },
     "a margin not negative on a missed transfer": (t) => { t.legs[1].stops[2].arr[1] = t.legs[3].stops[0].dep[1] + 60; },
     "a transfer at another stop": (t) => { t.legs[2].at = "Ried"; },
+    "two rides with no transfer between": (t) => { t.legs.splice(2, 1); },
+    "two rides with a walk in place of a transfer": (t) => { t.legs[2] = { kind: "walk", to: "Bergdorf", min: 2 }; },
   };
   for (const [what, breakIt] of Object.entries(broken)) {
     const t = structuredClone(base);

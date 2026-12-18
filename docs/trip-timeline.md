@@ -2,14 +2,14 @@
 
 Every tier renders one object, the trip timeline, at a different fidelity. The backend keeps it true, the phone edits it, the watch app shows all of it, the face shows one line of it.
 
-The timeline is a list of legs (walk, ride, transfer); a ride has its stops, each with two clocks, planned and expected. The watch derives everything else locally (current phase, progress, next stop, transfer margin), so it only needs new data when an expected time changes.
+The timeline is a list of legs (walk, ride, transfer); a ride has its stops, each with two clocks, planned and expected. The watch derives everything else locally (current phase, progress, next stop), so it only needs new data when an expected time changes; the transfer margin comes from the backend, which knows the user's pace.
 
 ## The contract
 
 The timeline's shape is a contract between the backend that writes it and the tiers that read it, in [`contract/`](../contract/README.md):
 
 - [`contract/timeline.schema.json`](../contract/timeline.schema.json), the JSON Schema of format version 1, with every field name below fixed.
-- [`contract/fixtures/`](../contract/fixtures/), sample timelines: a direct ride, a trip with a transfer, and a leg without live data. The backend's tests produce them and the watch's tests parse them, so a change to the shape breaks both sides' tests at once.
+- [`contract/fixtures/`](../contract/fixtures/), sample timelines: a direct ride, a trip with a transfer, and a leg without live data. The backend's tests produce them (from #20; they are written by hand until then) and the watch's tests parse them, so a change to the shape breaks both sides' tests at once.
 - `tools/check-contract.mjs`, which checks the fixtures against the schema and against the rules a schema cannot say: `cd tools && npm ci && npm run check-contract`.
 
 A change to the contract changes the schema, the fixtures, this page, the backend and the watch in one pull request. [`contract/README.md`](../contract/README.md) says who writes the fixtures and who reads them.
@@ -83,7 +83,7 @@ Every field is required unless marked optional. A reader ignores a field it does
 | `lat`, `lon` | number, optional | Degrees, at most 5 decimals (about 1 m, which a 32-bit `Float` holds), for the watch app's GPS progress; both or neither |
 | `cancelled` | `true`, optional | Present only when the vehicle no longer serves this stop |
 
-**A transfer** (`"kind": "transfer"`): between the ride before it and the ride after it
+**A transfer** (`"kind": "transfer"`): between the ride before it and the ride after it. Two rides always have exactly one transfer between them, and nothing else: a walk within the change, even to a stop of another name, is counted in `marginMin`, not sent as a walk
 
 | Field | Type | Meaning |
 |:--|:--|:--|
@@ -96,7 +96,7 @@ Every field is required unless marked optional. A reader ignores a field it does
 
 **Live data is per leg.** `realtime` belongs to each ride, never to the timeline: one trip can mix a train with live data and a bus without.
 
-**Split by leg.** Nothing in a leg refers to another leg, and nothing in a stop to another stop, by index or otherwise; the only values shared are the four header fields. So the watch can store the trip in small values, a leg or a run of stops each, and rebuild it from them (#1 designs that storage).
+**Split by leg.** Every value a leg needs is copied into it, never pointed to: no leg or stop refers to another by index, and a transfer repeats the stop, platforms and margin it takes from the rides around it. The only values shared are the four header fields. So the watch can store the trip in small values, a leg or a run of stops each, and rebuild it from them (#1 designs that storage).
 
 ## Versions
 

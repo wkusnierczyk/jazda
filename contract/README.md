@@ -29,7 +29,7 @@ The fixtures:
 cd tools && npm ci && npm run check-contract
 ```
 
-[`tools/check-contract.mjs`](../tools/check-contract.mjs) validates every fixture against the schema and then against the rules a schema cannot say, checks that the sample in `docs/trip-timeline.md` is `transfer.json`, and checks that it rejects a set of broken timelines. It needs Node.js 18 or later and one package, Ajv; no backend, no key. `npm run check-contract -- <file>...` checks other files, such as a response saved from the backend. CI (#19) runs it on the Linux runner, in `tools/`, with the Node.js version of `.nvmrc`.
+[`tools/check-contract.mjs`](../tools/check-contract.mjs) validates every fixture against the schema and then against the rules a schema cannot say, checks that the sample in `docs/trip-timeline.md` is `transfer.json`, and checks that it rejects a set of broken timelines. It needs Node.js 18 or later and one package, Ajv; no backend, no key. `npm run check-contract -- <file>...` checks other files, relative to the directory npm was run from, such as a response saved from the backend. CI (#19) runs it on the Linux runner, in `tools/`, with the Node.js version of `.nvmrc`.
 
 The rules a schema cannot say, which the checker adds:
 
@@ -38,4 +38,4 @@ The rules a schema cannot say, which the checker adds:
 - A transfer's `marginMin` is never more than the whole minutes between the expected arrival before it and the expected departure after it, so it is negative when the transfer is missed.
 - On a ride with `realtime: false`, every expected time equals its planned time.
 - Latitudes and longitudes have at most 5 decimals.
-- A transfer stands between two rides; `at` is where the ride before ends, and `fromPl` and `toPl`, when given, are the platforms of that arrival and the next departure.
+- Two rides have exactly one transfer between them, and a transfer stands only between two rides; `at` is where the ride before ends, and `fromPl` and `toPl`, when given, are the platforms of that arrival and the next departure.
