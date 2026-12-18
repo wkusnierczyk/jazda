@@ -12,8 +12,9 @@ CIQ_HOME ?= $(HOME)/Library/Application Support/Garmin/ConnectIQ
 # text functions split on whitespace, which the macOS path contains (playbook, reference/build.md).
 ## The Connect IQ SDK's bin directory, for every target that runs the SDK locally
 SDK_BIN  ?= $(shell sed -e 's:/*$$::' "$(CIQ_HOME)/current-sdk.cfg" 2>/dev/null)/bin
-# The repository's root, two levels up: git and the default key are found from it.
-ROOT := $(abspath $(CURDIR)/../..)
+# The repository's root, two levels up: git and the default key are found from it. Through the
+# shell, not make's abspath, which splits a path at its spaces.
+ROOT := $(shell cd ../.. && pwd)
 # garmin-keys/developer_key beside the main checkout, never in it: resolved through git's common
 # directory, which is the main checkout's .git from any work tree, where a plain ../ would point
 # inside the repository (playbook, reference/build.md). Without git, beside ROOT.
@@ -253,10 +254,11 @@ export:
 	@mv "$(EXPORT_STAGE)/$(APP).iq" "$(EXPORT)" && rm -rf "$(EXPORT_STAGE)"
 	@echo "Export complete: $(EXPORT)"
 
-## Remove every build output
+## Remove every build output, and the bundles export wrote [EXPORT_DIR]
 clean:
 	@rm -Rf $(APP).prg $(APP)-settings.json $(APP).prg.debug.xml test_build* gen/ internal-mir/ external-mir/ \
 	  export/ $(STAMP_DIR)/
+	@rm -Rf "$(EXPORT_DIR)/.stage" && rm -f "$(EXPORT_DIR)"/$(APP)-*.iq
 	@echo "Clean complete."
 
 # The help is the "## " line above each target and ?= variable; tools/make-help.py (as in Matrix
