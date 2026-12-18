@@ -62,6 +62,13 @@ async function storedTrip(active = true): Promise<Stored> {
   return { companion: companion.token, watch: watch.token, ...body };
 }
 
+/** The calls the budget has counted today. */
+async function budgetDay(): Promise<number> {
+  return runInDurableObject(budget(env), (_instance, state) =>
+    state.storage.sql.exec<{ day: number }>("SELECT day FROM total").one().day,
+  );
+}
+
 async function alarmOf(tripId: string): Promise<number | null> {
   return runInDurableObject(trips(env, tripId), (_instance, state) => state.storage.getAlarm());
 }
@@ -282,9 +289,48 @@ describe("the monitor's refresh", () => {
     // The listing changed, and the trip was never told.
     const userId = companion.split(".")[1] ?? "";
     await env.USERS.get(env.USERS.idFromName(userId)).setActive(null);
+    const spent = await budgetDay();
     await runAlarm(trip.id, "06:32", () => xmlResponse(recording("refine/transfer")));
     expect(sent).toHaveLength(0);
+    expect(await budgetDay()).toBe(spent);
     expect(await alarmOf(trip.id)).toBe(at("08:21") + TRIP_GRACE_MS);
+  });
+
+  it("keeps a monitor that a newer activation started while the listing was asked", async () => {
+    const { trip, companion } = await storedTrip();
+    const userId = companion.split(".")[1] ?? "";
+    const spy = vi.spyOn(User.prototype, "activeTrip");
+    // Asynchronous where the method is not: over RPC the caller awaits it either way.
+    const slow = async (): Promise<{ id: string; gen: number }> => {
+      spy.mockRestore();
+      // The user switched to another trip and back while this refresh asked.
+      await trips(env, trip.id).setActive(userId, false, 100);
+      await trips(env, trip.id).setActive(userId, true, 101);
+      return { id: "another-trip", gen: 100 };
+    };
+    spy.mockImplementation(slow as unknown as () => { id: string; gen: number });
+    await runAlarm(trip.id, "06:32", () => xmlResponse(recording("refine/transfer")));
+    expect(sent).toHaveLength(0);
+    expect(await alarmOf(trip.id)).toBeLessThan(at("08:21") + TRIP_GRACE_MS);
+  });
+
+  it("starts, on the watch's read, a monitor whose start was lost", async () => {
+    const { trip, companion, watch } = await storedTrip(false);
+    // The listing made the trip active; the request was cut short before the trip heard.
+    const userId = companion.split(".")[1] ?? "";
+    await env.USERS.get(env.USERS.idFromName(userId)).setActive(trip.id);
+    expect(await alarmOf(trip.id)).toBe(at("08:21") + TRIP_GRACE_MS);
+    const first = await read(watch);
+    expect(first.refreshAt).toBe(at("06:32") / 1000);
+    expect(await alarmOf(trip.id)).toBe(at("06:32"));
+  });
+
+  it("gives no refreshAt when the next try falls at or past the arrival", async () => {
+    const { trip, watch } = await storedTrip();
+    await runAlarm(trip.id, "08:20", () => new Response("down", { status: 503 }));
+    expect(await alarmOf(trip.id)).toBe(at("08:21"));
+    vi.setSystemTime(at("08:20") + 30_000);
+    expect((await read(watch)).refreshAt).toBeUndefined();
   });
 
   it("sets its next alarm even when the refresh throws", async () => {
@@ -432,9 +478,6 @@ describe("the monitor's refresh", () => {
     }
     // Each counted by the budget, with the search and the trip stored: one minute holds one
     // call, the day all of them.
-    const day = await runInDurableObject(budget(env), (_instance, state) =>
-      state.storage.sql.exec<{ day: number }>("SELECT day FROM total").one().day,
-    );
-    expect(day).toBe(2 + calls);
+    expect(await budgetDay()).toBe(2 + calls);
   });
 });

@@ -166,7 +166,7 @@ export interface UserLimit {
 }
 
 export type Authorization =
-  | { status: "ok"; device: Device; activeTripId: string | null }
+  | { status: "ok"; device: Device; activeTripId: string | null; activeGen: number }
   | { status: "unauthorized" }
   | { status: "rate-limited"; retryAfterSeconds: number };
 
@@ -294,7 +294,12 @@ export class User extends DurableObject<Env> {
     const active = this.sql
       .exec<{ id: string }>("SELECT id FROM trips WHERE active = 1 AND keep_until > ?", now)
       .toArray()[0];
-    return { status: "ok", device: toDevice(row), activeTripId: active?.id ?? null };
+    return {
+      status: "ok",
+      device: toDevice(row),
+      activeTripId: active?.id ?? null,
+      activeGen: this.currentGen(),
+    };
   }
 
   /**
@@ -366,14 +371,16 @@ export class User extends DurableObject<Env> {
       .map(toSummary);
   }
 
-  /** The active trip's id, as listed; `null` for none, or a user that no longer exists. */
-  activeTrip(): string | null {
-    if (!this.hasSchema()) return null;
-    return (
-      this.sql
-        .exec<{ id: string }>("SELECT id FROM trips WHERE active = 1 AND keep_until > ?", Date.now())
-        .toArray()[0]?.id ?? null
-    );
+  /**
+   * The active trip's id as listed, `null` for none or a user that no longer exists, and the
+   * activation generation of that listing.
+   */
+  activeTrip(): { id: string | null; gen: number } {
+    if (!this.hasSchema()) return { id: null, gen: 0 };
+    const row = this.sql
+      .exec<{ id: string }>("SELECT id FROM trips WHERE active = 1 AND keep_until > ?", Date.now())
+      .toArray()[0];
+    return { id: row?.id ?? null, gen: this.currentGen() };
   }
 
   /** Whether the user may list one more trip; `addTrip` decides, this saves a call to OJP. */

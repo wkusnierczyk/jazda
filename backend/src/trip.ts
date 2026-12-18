@@ -200,21 +200,32 @@ export class Trip extends DurableObject<Env> {
    * time its alarm is set for, as the budget or a backoff stretched it, which before the
    * monitored span is the span's start. `null` when no refresh is to come: the trip is not
    * active, or has arrived. Read from the alarm, never computed anew, so a read never moves it.
+   *
+   * The caller reads this trip because the user lists it as active, with generation `gen`. A
+   * trip not active, told last by an older generation, missed its start (a request cut short
+   * after the listing changed): the read starts its monitor, the one write a read makes.
    */
   async readWithRefresh(
     userId: string,
+    gen: number,
   ): Promise<{ timeline: string; refreshAt: number | null } | null> {
     const now = Date.now();
-    const row = this.owned(userId, now);
+    let row = this.owned(userId, now);
     if (!row) return null;
+    if (row.active !== 1 && row.active_gen < gen) {
+      await this.setActive(userId, true, gen);
+      row = this.owned(userId, now);
+      if (!row) return null;
+    }
     const legs = (JSON.parse(row.timeline) as Timeline).legs;
     const arrival = lastArrival(legs);
     if (row.active !== 1 || arrival === null || now >= arrival) {
       return { timeline: row.timeline, refreshAt: null };
     }
-    // While the alarm runs, it is consumed: a refresh is under way, due now.
+    // While the alarm runs, it is consumed: a refresh is under way, due now. An alarm at or past
+    // the arrival (a backoff, the budget) is no refresh: none will run.
     const alarm = (await this.ctx.storage.getAlarm()) ?? now;
-    if (alarm >= deleteAt(legs, row.planned_arrival)) return { timeline: row.timeline, refreshAt: null };
+    if (alarm >= arrival) return { timeline: row.timeline, refreshAt: null };
     return { timeline: row.timeline, refreshAt: Math.ceil(alarm / 1000) };
   }
 
@@ -312,7 +323,13 @@ export class Trip extends DurableObject<Env> {
     // user since deleted, stops itself here before it spends anything.
     const before = this.load();
     if (!before) return;
-    let listed: string | null;
+    if (!this.ojpCall(Date.now())) {
+      // Nothing to call with: no budget spent, and the next try backs off.
+      console.warn("trip refresh failed: no API key configured");
+      this.failed(Date.now());
+      return;
+    }
+    let listed: { id: string | null; gen: number };
     try {
       listed = await this.user(before.user_id).activeTrip();
     } catch (thrown) {
@@ -320,10 +337,18 @@ export class Trip extends DurableObject<Env> {
       this.failed(Date.now());
       return;
     }
-    if (listed !== before.id) {
-      this.update("active = 0, pending_change = 0, infeasible = 0");
+    if (listed.id !== before.id) {
+      // Stopped only if no activation reached the trip while the user was asked.
+      if (this.hasTable()) {
+        this.sql.exec(
+          "UPDATE trip SET active = 0, pending_change = 0, infeasible = 0 WHERE active_gen = ?",
+          before.active_gen,
+        );
+      }
       return;
     }
+    // The checks the alarm made before calling here are made again after the budget answers;
+    // a unit the budget counted for a call those then stop is the price of not asking twice.
     let verdict;
     try {
       verdict = await budget(this.env).take(urgent ? "urgent" : "routine");

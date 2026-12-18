@@ -153,7 +153,10 @@ export async function readActiveTrip(request: Request, env: Env): Promise<Respon
   const caller = await authenticate(request, env);
   if (caller instanceof Response) return caller;
   if (caller.activeTripId === null) return json({ timeline: null });
-  const read = await trips(env, caller.activeTripId).readWithRefresh(caller.userId);
+  const read = await trips(env, caller.activeTripId).readWithRefresh(
+    caller.userId,
+    caller.activeGen,
+  );
   if (read === null) {
     // Ended, or deleted, since the listing said otherwise: the listing goes too.
     await users(env, caller.userId).forgetTrip(caller.activeTripId);

@@ -48,8 +48,9 @@ export interface Caller {
   userId: string;
   tokenHash: string;
   device: Device;
-  /** The user's active trip, if any. */
+  /** The user's active trip, if any, and the activation generation that made it so. */
   activeTripId: string | null;
+  activeGen: number;
 }
 
 /**
@@ -69,7 +70,13 @@ export async function authenticate(
   const result = await users(env, userId).authorize(tokenHash, extra);
   switch (result.status) {
     case "ok":
-      return { userId, tokenHash, device: result.device, activeTripId: result.activeTripId };
+      return {
+        userId,
+        tokenHash,
+        device: result.device,
+        activeTripId: result.activeTripId,
+        activeGen: result.activeGen,
+      };
     case "rate-limited":
       return rateLimited(result.retryAfterSeconds);
     case "unauthorized":
