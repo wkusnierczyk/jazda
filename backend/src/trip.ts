@@ -199,8 +199,9 @@ export class Trip extends DurableObject<Env> {
    * The timeline as `read` gives it, and when the watch fetches next, `refreshAt`, Unix seconds.
    * In the monitored span it is when the monitor refreshes next: the time its alarm is set for,
    * as the budget or a backoff stretched it, read from the alarm, never computed anew, so a read
-   * never moves it. Before the span it is the earlier of the alarm, which is then the span's
-   * start, and the idle interval from now (`idleRefreshAt`). When no refresh is to come (the
+   * never moves it. Before the span it is the earlier of the span's start and the idle interval
+   * from now (`idleRefreshAt`); the alarm may then be a little later than the start, a minute
+   * after the trip was stored, and the watch need not wait for it. When no refresh is to come (the
    * trip is not active, or has arrived, or its next try falls at or past the arrival), it is the
    * idle interval from now.
    *
@@ -230,10 +231,11 @@ export class Trip extends DurableObject<Env> {
     // the arrival (a backoff, the budget) is no refresh: none will run.
     const alarm = (await this.ctx.storage.getAlarm()) ?? now;
     if (alarm >= arrival) return { timeline: row.timeline, refreshAt: idle };
-    const next = Math.ceil(alarm / 1000);
     const start = spanStart(legs);
-    const before = start !== null && now < start;
-    return { timeline: row.timeline, refreshAt: before ? Math.min(next, idle) : next };
+    if (start !== null && now < start) {
+      return { timeline: row.timeline, refreshAt: Math.min(Math.ceil(start / 1000), idle) };
+    }
+    return { timeline: row.timeline, refreshAt: Math.ceil(alarm / 1000) };
   }
 
   /**

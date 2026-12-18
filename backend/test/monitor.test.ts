@@ -176,6 +176,9 @@ describe("the monitor's refresh", () => {
     // Then the span's start, an hour before the first departure.
     vi.setSystemTime(at("05:42"));
     expect((await read(watch)).refreshAt).toBe(at("05:44") / 1000);
+    // Inside the span: the alarm, the span's start.
+    vi.setSystemTime(at("05:44"));
+    expect((await read(watch)).refreshAt).toBe(at("05:44") / 1000);
     // In the span, the alarm: stretched by a backoff, even past the idle interval.
     await runAlarm(trip.id, "06:32", () => new Response("down", { status: 503 }));
     expect((await read(watch)).refreshAt).toBe((at("06:32") + REFRESH_BACKOFF.base) / 1000);
@@ -346,6 +349,24 @@ describe("the monitor's refresh", () => {
     expect(await alarmOf(trip.id)).toBe(at("08:21"));
     vi.setSystemTime(at("08:20") + 30_000);
     expect((await read(watch)).refreshAt).toBe((at("08:25") + 30_000) / 1000);
+  });
+
+  it("gives the idle interval when a backoff puts the next try past the arrival", async () => {
+    const { trip, watch } = await storedTrip();
+    await runAlarm(trip.id, "08:19", () => new Response("down", { status: 503 }));
+    await runAlarm(trip.id, "08:20", () => new Response("down", { status: 503 }));
+    // The second failure in a row waits 2 minutes: past the arrival at 08:21.
+    expect(await alarmOf(trip.id)).toBe(at("08:22"));
+    vi.setSystemTime(at("08:20") + 30_000);
+    expect((await read(watch)).refreshAt).toBe((at("08:25") + 30_000) / 1000);
+  });
+
+  it("gives the span's start before the span, not the alarm a minute after the trip was stored", async () => {
+    vi.setSystemTime(at("05:43") + 30_000);
+    const { trip, watch } = await storedTrip();
+    // The monitor waits a minute after the search before its first refresh.
+    expect(await alarmOf(trip.id)).toBe(at("05:44") + 30_000);
+    expect((await read(watch)).refreshAt).toBe(at("05:44") / 1000);
   });
 
   it("sets its next alarm even when the refresh throws", async () => {
