@@ -12,4 +12,4 @@ What to tidy, and why: dead code or resources, a refactoring, a style or robustn
 **To do**
 - The steps, as far as you know them.
 
-**Done when** what shows it is tidied, with the behaviour unchanged.
+**Done when** [what shows it is tidied, with the behaviour unchanged].

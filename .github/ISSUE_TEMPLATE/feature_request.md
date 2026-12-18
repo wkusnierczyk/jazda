@@ -18,4 +18,4 @@ The tiers it touches: the watch face, the watch app, the web app, the Android ap
 **Alternatives**
 Other ways to solve it you have considered.
 
-**Done when** what shows it works: on the watch, in a companion, or in the backend's tests.
+**Done when** [what shows it works: on the watch, in a companion, or in the backend's tests].

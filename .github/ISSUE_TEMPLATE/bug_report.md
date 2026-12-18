@@ -7,7 +7,7 @@ assignees: wkusnierczyk
 
 ---
 
-What goes wrong, and where: the watch face, the watch app, the web app, the Android app or the backend.
+What goes wrong, and where.
 
 **Reproduce**
 The steps that lead to it, starting from the trip and the settings that matter.
@@ -28,4 +28,4 @@ shows one, nor a pairing code, device token or key. A trip says where and when y
 description ("the transfer shows the wrong platform") is usually enough, and if the details matter,
 an invented trip that shows the problem does as well.
 
-**Done when** the steps above give the expected result.
+**Done when** [the steps above give the expected result, or another check that shows it is fixed].

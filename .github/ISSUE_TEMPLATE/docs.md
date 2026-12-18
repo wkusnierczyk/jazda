@@ -13,4 +13,4 @@ date, or what it does not say.
 **To do**
 - What it should say instead, if you know.
 
-**Done when** the page says it.
+**Done when** [the page says it, or what else shows it is done].

@@ -12,4 +12,4 @@ What the tooling or the setup cannot do, or does wrong, and what it should do in
 **To do**
 - The steps, as far as you know them.
 
-**Done when** the commands, or the CI run, that show it works.
+**Done when** [the commands, or the CI run, that show it works].
