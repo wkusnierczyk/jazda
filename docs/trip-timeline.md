@@ -131,4 +131,4 @@ Phase is a pure function of the timeline and the clock:
 
 Disrupted wins over Before, Riding and Transfer. A cancelled stop between boarding and alighting does not disrupt the trip by itself: the user stays on board.
 
-GPS only refines progress inside a ride leg.
+GPS only refines progress inside a ride leg and, in the watch app, the leave-in countdown before the first departure ([`architecture.md`](architecture.md), *The leave-in countdown*).
