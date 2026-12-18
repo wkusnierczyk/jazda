@@ -117,6 +117,27 @@ printf 'android {\n    defaultConfig {\n        versionCode 10203 // the formula
 rm "$dir/android/app/build.gradle.kts"
 expect pass "Android's fields with comments after them, Groovy DSL"
 
+tree 1.2.3; android 1.2.3 10203
+printf "android {\n    defaultConfig {\n        versionCode 10203;\n        versionName '1.2.3';\n    }\n}\n" > "$dir/android/app/build.gradle"
+rm "$dir/android/app/build.gradle.kts"
+expect pass "Android's versionName in single quotes, Groovy DSL"
+tree 1.2.3; android 1.2.3 10203
+printf "android {\n    defaultConfig {\n        versionCode 10203\n        versionName '1.2.4'\n    }\n}\n" > "$dir/android/app/build.gradle"
+rm "$dir/android/app/build.gradle.kts"
+expect fail "Android's versionName in single quotes, out of step"
+tree 1.2.3; android 1.2.3 10203
+printf 'android {\n    defaultConfig {\n        versionCode = 10203\n        versionName = "1.2.3"\n        // /*\n        versionCode = 10204\n        // */\n    }\n}\n' \
+  > "$dir/android/app/build.gradle.kts"
+expect fail "a /* inside a line comment opens no block comment"
+tree 1.2.3; android 1.2.3 10203
+printf 'android {\n    defaultConfig {\n        versionCode = 10203\n        versionName = "1.2.3"\n        /* outer /* inner */\n        versionCode = 10204\n        */\n    }\n}\n' \
+  > "$dir/android/app/build.gradle.kts"
+expect pass "a nested block comment in Kotlin hides what it holds"
+tree 1.2.3; android 1.2.3 10203
+printf 'android {\n    defaultConfig {\n        val url = "https://example.org/*"\n        versionCode = 10204\n        val end = "*/"\n    }\n}\n' \
+  >> "$dir/android/app/build.gradle.kts"
+expect fail "a comment marker inside a string is text"
+
 tree 9999.0.0; expect pass "MAJOR at 9999"
 tree 10000.0.0; expect fail "MAJOR at 10000"
 tree 9223372036854775808.0.0; expect fail "MAJOR past the shell's integers"

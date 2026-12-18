@@ -57,20 +57,54 @@ try:
         print(inner if isinstance(inner, str) else '! no packages[""].version string')
     elif kind == "gradle":
         text = open(path, encoding="utf-8").read()
-        # Comments go first, so a field commented out is not read. Then each field must be a literal,
-        # alone on its line, in the Groovy or the Kotlin DSL (versionName "x", versionName = "x",
-        # with or without a ;): an expression is reported, not half read.
-        text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
-        text = re.sub(r"//[^\n]*", "", text)
-        for line in text.splitlines():
+        # Comments go first, so a field commented out is not read, scanned as the compilers do: a
+        # comment marker inside a string is text, a // ends at the line's end, and a /* */ nests
+        # in Kotlin (.kts) and not in Groovy. Each comment leaves a space, or its newlines, so the
+        # lines stay apart. Then each field must be a literal, alone on its line (versionName "x"
+        # or 'x', versionName = "x", versionCode 1, with or without a ;): an expression is
+        # reported, not half read.
+        nests = path.endswith(".kts")
+        out, i, n = [], 0, len(text)
+        while i < n:
+            c = text[i]
+            if text.startswith('"""', i):
+                j = text.find('"""', i + 3)
+                j = n if j < 0 else j + 3
+                out.append(text[i:j]); i = j
+            elif c in "\"'":
+                j = i + 1
+                while j < n and text[j] != c and text[j] != "\n":
+                    j += 2 if text[j] == "\\" else 1
+                j = min(j + 1, n)
+                out.append(text[i:j]); i = j
+            elif text.startswith("//", i):
+                j = text.find("\n", i)
+                i = n if j < 0 else j
+            elif text.startswith("/*", i):
+                depth, j = 1, i + 2
+                while j < n and depth:
+                    if nests and text.startswith("/*", j):
+                        depth += 1; j += 2
+                    elif text.startswith("*/", j):
+                        depth -= 1; j += 2
+                    else:
+                        j += 1
+                out.append(" " + "\n" * text.count("\n", i, j)); i = j
+            else:
+                out.append(c); i += 1
+        for line in "".join(out).splitlines():
             m = re.match(r"\s*(versionName|versionCode)\b(.*)$", line)
             if not m:
                 continue
             field, rest = m.group(1), m.group(2)
-            literal = r'"([^"\\$]*)"' if field == "versionName" else r"(0|[1-9][0-9]*)"
+            literal = r"""(?:"([^"\\$]*)"|'([^'\\$]*)')""" if field == "versionName" else r"(0|[1-9][0-9]*)()"
             v = re.fullmatch(r"\s*=?\s*" + literal + r"\s*;?\s*", rest)
             kind_out = "name" if field == "versionName" else "code"
-            print(f"{kind_out} {v.group(1)}" if v else f"{kind_out} ! {field} is not a literal:{rest}")
+            if v:
+                value = v.group(1) if v.group(1) is not None else v.group(2)
+                print(f"{kind_out} {value}")
+            else:
+                print(f"{kind_out} ! {field} is not a literal:{rest}")
 except Exception as e:  # unreadable or malformed: a problem with the file, reported like any other
     print(f"! cannot read: {e}")
 PY
