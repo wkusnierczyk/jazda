@@ -25,9 +25,10 @@
       "$ref": "#/$defs/time"
     },
     "legs": {
-      "description": "The legs in the order they are travelled.",
+      "description": "The legs in the order they are travelled, at least one of them a ride, which gives the trip its times.",
       "type": "array",
       "minItems": 1,
+      "contains": {"type": "object", "required": ["kind"], "properties": {"kind": {"const": "ride"}}},
       "items": {
         "description": "A leg is a walk, a ride or a transfer, told by kind.",
         "type": "object",
@@ -129,7 +130,7 @@
         "at": {"description": "The stop where the ride before ends.", "$ref": "#/$defs/name"},
         "fromPl": {"description": "The platform of arrival, when known.", "$ref": "#/$defs/platform"},
         "toPl": {"description": "The platform of departure, when known.", "$ref": "#/$defs/platform"},
-        "marginMin": {"description": "Whole minutes to spare at the user's pace, from the expected times; negative when the transfer is missed.", "type": "integer", "minimum": -1440, "maximum": 1440},
+        "marginMin": {"description": "Minutes to spare: the expected departure after less the expected arrival before, less the walk between them at the user's pace, rounded down; never more than the gap itself, and negative when the transfer is missed.", "type": "integer", "minimum": -1440, "maximum": 1440},
         "heldPct": {"description": "How often this transfer held over recent days, from historical arrival data; absent when there is no history.", "type": "integer", "minimum": 0, "maximum": 100}
       }
     }

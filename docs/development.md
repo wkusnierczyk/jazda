@@ -82,7 +82,7 @@ Each command runs from the tier's directory.
   - Vitest with `@cloudflare/vitest-plugin`, which runs the tests inside the local Workers runtime (workerd), configured from `wrangler.jsonc`.
   - TypeScript in strict mode, type-checked by `build`. The Worker's and the runtime's types are generated into `worker-configuration.d.ts` by `npm run types` (`wrangler types`); the file is not committed, and `build` and `lint` generate it first.
   - ESLint with `typescript-eslint`'s strict type-checked rules for `lint`. TypeScript stays on 6.0 until `typescript-eslint` supports 7.
-- **The contract fixtures in the backend's tests** are read when the tests are bundled (`backend/test/fixtures.ts`), since the Workers runtime has no file system. Their test is skipped until `contract/fixtures/` exists.
+- **The contract fixtures in the backend's tests** are read when the tests are bundled (`backend/test/fixtures.ts`), since the Workers runtime has no file system. For now their test checks that each one is a JSON object; the comparison with the backend's output comes with #20.
 - **`backend/wrangler.jsonc` holds no account id, route or secret**: those are #15's, and `npm run deploy` stays the owner's local command. The one route so far is `GET /api/health`, which answers with the status and the version and nothing else.
 - **The web app** talks only to the backend; its framework is #18's choice.
 

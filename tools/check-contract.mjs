@@ -32,6 +32,7 @@ function rules(t) {
     const where = `legs[${i}]`;
     if (leg.kind === "ride") {
       const stops = leg.stops;
+      let lastExpected = -Infinity; // the latest expected time so far, within this ride
       if (!stops[0].dep) problems.push(`${where}: the boarding stop has no dep`);
       if (!stops[stops.length - 1].arr) problems.push(`${where}: the alighting stop has no arr`);
       if (stops[0].arr) problems.push(`${where}: the boarding stop has an arr`);
@@ -46,6 +47,9 @@ function rules(t) {
           const [planned, expected] = s[key];
           if (planned < last) problems.push(`${at}.${key}: planned time earlier than the one before it`);
           last = planned;
+          // Expected times may overlap between rides (a missed transfer), never within one.
+          if (expected < lastExpected) problems.push(`${at}.${key}: expected time earlier than the one before it in this ride`);
+          lastExpected = expected;
           if (!leg.realtime && expected !== planned) {
             problems.push(`${at}.${key}: realtime is false, so expected must equal planned`);
           }
@@ -72,6 +76,14 @@ function rules(t) {
       }
       if (leg.toPl !== undefined && board.pl !== undefined && leg.toPl !== board.pl) {
         problems.push(`${where}.toPl: not the platform the ride after leaves from`);
+      }
+      // The margin is the gap between the expected times less the walk, rounded down: never more
+      // than the gap, and so negative whenever the departure is expected before the arrival.
+      if (alight.arr && board.dep) {
+        const gapMin = Math.floor((board.dep[1] - alight.arr[1]) / 60);
+        if (leg.marginMin > gapMin) {
+          problems.push(`${where}.marginMin: ${leg.marginMin} is more than the ${gapMin} minutes between the expected times`);
+        }
       }
     }
   });
@@ -138,6 +150,7 @@ if (args.length === 0) {
     "an unknown format version": (t) => { t.v = 2; },
     "an unknown leg kind": (t) => { t.legs[0].kind = "cycle"; },
     "a zero time": (t) => { t.fetchedAt = 0; },
+    "a trip of walks only": (t) => { t.legs = [t.legs[0]]; },
     "a time past 2038-01-19": (t) => { t.legs[1].stops[0].dep[1] = 2147483648; },
     "a time in milliseconds": (t) => { t.fetchedAt *= 1000; },
     "a timeline-level realtime": (t) => { t.realtime = true; },
@@ -147,6 +160,9 @@ if (args.length === 0) {
     "an alighting stop without arr": (t) => { delete t.legs[1].stops[2].arr; t.legs[1].stops[2].dep = [1773301680, 1773301800]; },
     "planned times going backwards": (t) => { t.legs[3].stops[0].dep[0] = 1773297000; },
     "expected unlike planned on a leg without live data": (t) => { t.legs[3].realtime = false; t.legs[3].stops[2].arr[1] += 120; },
+    "expected times going backwards within a ride": (t) => { t.legs[1].stops[1].dep[1] = t.legs[1].stops[1].arr[1] - 60; },
+    "a margin larger than the time between": (t) => { t.legs[2].marginMin = 1440; },
+    "a margin not negative on a missed transfer": (t) => { t.legs[1].stops[2].arr[1] = t.legs[3].stops[0].dep[1] + 60; },
     "a transfer at another stop": (t) => { t.legs[2].at = "Ried"; },
   };
   for (const [what, breakIt] of Object.entries(broken)) {

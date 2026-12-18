@@ -53,7 +53,7 @@ Every field is required unless marked optional. A reader ignores a field it does
 | `tripId` | string | The backend's id of the trip, opaque to readers |
 | `rev` | integer | The revision, raised by one whenever anything but `fetchedAt` changes: the same `tripId` and `rev` mean the same legs |
 | `fetchedAt` | time | When the backend last fetched the trip from open data. The data age the watch shows is the clock minus `fetchedAt`, so it keeps growing while the backend serves its last good timeline |
-| `legs` | array | The legs, in the order they are travelled |
+| `legs` | array | The legs, in the order they are travelled; at least one is a ride, which gives the trip its times |
 
 **A walk** (`"kind": "walk"`)
 
@@ -89,7 +89,7 @@ Every field is required unless marked optional. A reader ignores a field it does
 |:--|:--|:--|
 | `at` | string | The stop where the ride before ends |
 | `fromPl`, `toPl` | string, optional | The platform of that arrival and of the next departure |
-| `marginMin` | integer | Whole minutes to spare at the user's pace, from the expected times; negative when the transfer is missed |
+| `marginMin` | integer | Minutes to spare: the expected departure after less the expected arrival before, less the walk between them at the user's pace, rounded down. Never more than the gap itself, so negative when the transfer is missed |
 | `heldPct` | integer 0–100, optional | How often this transfer held over recent days, from historical arrival data; absent when there is none |
 
 **Times.** A *time* is an integer in Unix seconds, UTC, from 1577836800 (2020-01-01) to 2147483647 (2038-01-19 03:14:07 UTC): it fits Monkey C's 32-bit `Number`, and the lower bound catches a zero, a relative time or milliseconds. A *pair* is `[planned, expected]`, two times. The 2038 limit is the contract's, and a later version that needs to pass it changes `v`.
@@ -125,7 +125,9 @@ Phase is a pure function of the timeline and the clock:
 | Before the first departure | Before |
 | Inside a ride leg | Riding |
 | Between an arrival and the next departure | Transfer |
-| A transfer whose `marginMin` went negative, or a `cancelled` ride or stop | Disrupted |
+| A transfer whose `marginMin` went negative, a `cancelled` ride, or a ride whose boarding or alighting stop is `cancelled` | Disrupted |
 | After the last arrival | Arrived |
+
+Disrupted wins over Before, Riding and Transfer. A cancelled stop between boarding and alighting does not disrupt the trip by itself: the user stays on board.
 
 GPS only refines progress inside a ride leg.

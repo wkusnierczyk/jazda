@@ -34,7 +34,8 @@ cd tools && npm ci && npm run check-contract
 The rules a schema cannot say, which the checker adds:
 
 - A ride's boarding stop has `dep` and no `arr`, its alighting stop `arr` and no `dep`, and every stop between has both.
-- Planned times never go backwards along the trip.
+- Planned times never go backwards along the trip, nor expected times within a ride (between rides they may, when a transfer is missed).
+- A transfer's `marginMin` is never more than the whole minutes between the expected arrival before it and the expected departure after it, so it is negative when the transfer is missed.
 - On a ride with `realtime: false`, every expected time equals its planned time.
 - Latitudes and longitudes have at most 5 decimals.
 - A transfer stands between two rides; `at` is where the ride before ends, and `fromPl` and `toPl`, when given, are the platforms of that arrival and the next departure.
