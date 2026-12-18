@@ -11,6 +11,7 @@ import {
   type Transfer,
   WALK_MAX_MIN,
 } from "./timeline";
+import { OjpError } from "./ojp";
 import { readRefineTrip, type RefineTrip } from "./refine";
 import { at, child, children, textAt, type XmlElement } from "./xml";
 
@@ -20,6 +21,16 @@ import { at, child, children, textAt, type XmlElement } from "./xml";
 
 /** OJP's answer did not have the shape this reader needs. */
 export class OjpFormatError extends Error {}
+
+/**
+ * What the log says of a failed call to OJP. An `OjpError`'s message is the client's own (a
+ * status, problem codes, why the XML could not be read); an `OjpFormatError`'s names stops of the
+ * user's trip, which logs never hold (docs/architecture.md, *Security and privacy*), so only its
+ * kind is logged. Never the key.
+ */
+export function failureCause(thrown: OjpError | OjpFormatError): string {
+  return thrown instanceof OjpError ? thrown.message : "an answer the timeline cannot carry";
+}
 
 /**
  * A time at a stop: timetabled, and live when the operator sent live data: the recorded time

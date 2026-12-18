@@ -268,7 +268,7 @@ Stores a connection as a trip; a companion only.
 }
 ```
 
-`400` for a `ref` that is not one; `404` when OJP no longer offers the connection (the companion searches again), or it has ended; `409` when the user already keeps 10 trips; `502` and `503` as for a search.
+`400` for a `ref` that is not one; `404` when OJP no longer offers the connection (the companion searches again), or it has ended; `409` when the user already keeps 10 trips, before open data is asked; `502` and `503` as for a search.
 
 ### `GET /api/trips`
 
@@ -290,7 +290,7 @@ The watch's read: the active trip's timeline, and when the monitor refreshes it 
 
 ### `PUT /api/trips/active`
 
-Makes a trip the active one; a companion only. `{ "id": "<trip id>" }`, or `{ "id": null }` for none. `200` `{ "trip": { ... } }`, or `204` for none; `404` when the user has no such trip, or it has ended. The trip active before, if another, stops being monitored.
+Makes a trip the active one; a companion only. `{ "id": "<trip id>" }`, or `{ "id": null }` for none. `200` `{ "trip": { ... } }`, or `204` for none; `404` when the user has no such trip, or it has ended, and then nothing changes. The trip active before, if another, stops being monitored.
 
 ### `DELETE /api/trips/active`
 
@@ -311,6 +311,8 @@ The active trip's monitor refreshes it from open data on the adaptive interval o
 - **One call a refresh**: a `TripRefineRequest` that sends back the trip's `TripResult` (its planned values: the trip's and each leg's ids, each call's `siri:StopPointRef`, name, planned platform and `TimetabledTime`, each ride's journey), so that every leg is refined, with live data and places in and no track geometry or situations. If OJP cannot refine it (`REFINE_OBJECTNOTFOUND`, an unknown leg), or the answer the trip was stored from left out something a refine needs, the trip is refreshed from then on by searching for it again, as `POST /api/trips` found it. Stop positions a refine answer leaves out are kept from before.
 - **The budget**: one count of the calls made with the OJP key, for the whole backend, over a rolling minute and a rolling 24 hours, asked before every call. Planning (a stop search, a trip search, a trip stored) may use all of the key's 50 a minute and 20,000 a day; refreshes in a decision window 90 % of them, routine refreshes 80 %, so planning always has room and the routine refreshes are stretched first (`OJP_BUDGET` in `backend/src/config.ts`). A refresh the budget refuses waits until it has room, and calls nothing.
 - **What it acts on**: OJP's `Cancelled` on the whole trip cancels each of its rides in the timeline. Its `Infeasible`, a trip that cannot be made, has no field in the timeline: a refresh that newly shows it is still a change an alert would act on, so the next comes within a minute.
+- **The listing decides**: before each refresh the monitor asks the user's `User` object which trip is active, and stops itself if it is no longer that one (a request that changed the active trip but could not reach this trip's monitor, a user since deleted), before asking the budget or OJP.
+- **Logs** say what kind of failure it was, never a stop, a time or anything else of the trip ([`architecture.md`](architecture.md), *Security and privacy*).
 - **Failures**: a refresh that fails (no answer, an error, OJP's own rate limit, an answer that cannot be read) keeps the last good timeline, so its data age grows, and the next waits 1 minute, doubled for each failure in a row up to 15 (`REFRESH_BACKOFF`).
 
 ## Rate limits

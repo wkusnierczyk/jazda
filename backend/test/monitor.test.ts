@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Budget, budget } from "../src/budget";
 import { OJP_BUDGET, REFRESH, REFRESH_BACKOFF, TRIP_GRACE_MS } from "../src/config";
 import type { Ride, Timeline } from "../src/timeline";
-import { trips } from "../src/trip";
+import { Trip, trips } from "../src/trip";
 import { type TripSummary, User } from "../src/user";
 import { call, pairNewUser } from "./helpers";
 import {
@@ -162,7 +162,7 @@ describe("the monitor's refresh", () => {
     // Stretched by a backoff.
     await runAlarm(trip.id, "06:32", () => new Response("down", { status: 503 }));
     expect((await read(watch)).refreshAt).toBe((at("06:32") + REFRESH_BACKOFF.base) / 1000);
-    // None once the trip has arrived, nor for a trip not active.
+    // None once the trip has arrived.
     await runAlarm(trip.id, "08:21", () => xmlResponse(recording("refine/transfer")));
     expect((await read(watch)).refreshAt).toBeUndefined();
   });
@@ -250,9 +250,7 @@ describe("the monitor's refresh", () => {
     const { trip, companion } = await storedTrip(false);
     const end = at("08:21") + TRIP_GRACE_MS;
     const spy = vi.spyOn(User.prototype, "forgetTrip");
-    spy.mockImplementation(() => {
-      throw new Error("sample: user unreachable");
-    });
+    spy.mockRejectedValue(new Error("sample: user unreachable"));
     vi.setSystemTime(end);
     expect(await runDurableObjectAlarm(trips(env, trip.id))).toBe(true);
     // Kept, though no longer served, and tried again in a minute.
@@ -262,6 +260,44 @@ describe("the monitor's refresh", () => {
     expect(await runDurableObjectAlarm(trips(env, trip.id))).toBe(true);
     expect(await alarmOf(trip.id)).toBeNull();
     expect(await (await call("/api/trips", { token: companion })).json()).toEqual({ trips: [] });
+  });
+
+  it("keeps rev when a refine leaves out a cancelled stop's position", async () => {
+    const { trip, watch, timeline } = await storedTrip();
+    const skipped = recording("refine/transfer").replace(
+      "<Order>8</Order>",
+      "<Order>8</Order>\n                  <NotServicedStop>true</NotServicedStop>",
+    );
+    await runAlarm(trip.id, "08:00", () => xmlResponse(skipped));
+    expect((await active(watch)).rev).toBe(timeline.rev + 1);
+    await runAlarm(trip.id, "08:02", () => xmlResponse(skipped));
+    const again = await active(watch);
+    expect(again.rev).toBe(timeline.rev + 1);
+    const ried = (again.legs[3] as Ride).stops[1];
+    expect(Object.keys(ried ?? {})).toEqual(["n", "arr", "dep", "lat", "lon", "cancelled"]);
+  });
+
+  it("stops a monitor the user no longer lists as active, before spending anything", async () => {
+    const { trip, companion } = await storedTrip();
+    // The listing changed, and the trip was never told.
+    const userId = companion.split(".")[1] ?? "";
+    await env.USERS.get(env.USERS.idFromName(userId)).setActive(null);
+    await runAlarm(trip.id, "06:32", () => xmlResponse(recording("refine/transfer")));
+    expect(sent).toHaveLength(0);
+    expect(await alarmOf(trip.id)).toBe(at("08:21") + TRIP_GRACE_MS);
+  });
+
+  it("sets its next alarm even when the refresh throws", async () => {
+    const { trip } = await storedTrip();
+    const store = vi.spyOn(Trip.prototype as unknown as { store: () => void }, "store");
+    store.mockImplementation(() => {
+      throw new TypeError("sample: an unexpected failure");
+    });
+    vi.setSystemTime(at("06:32"));
+    answerOjp(() => xmlResponse(recording("refine/transfer")));
+    await expect(runDurableObjectAlarm(trips(env, trip.id))).rejects.toThrow();
+    expect(sent).toHaveLength(1);
+    expect(await alarmOf(trip.id)).toBe(at("06:33"));
   });
 
   it("never calls OJP twice within a minute, however often the alarm runs", async () => {
@@ -375,21 +411,30 @@ describe("the monitor's refresh", () => {
   it("counts every refresh against the budget, within a minute of each other at most", async () => {
     const { trip } = await storedTrip();
     // From the first refresh to the arrival, run each alarm when it is due.
-    let calls = 0;
+    const callTimes: number[] = [];
     let alarm = await alarmOf(trip.id);
-    answerOjp(() => xmlResponse(recording("refine/transfer")));
-    let last = 0;
+    answerOjp(() => {
+      callTimes.push(Date.now());
+      return xmlResponse(recording("refine/transfer"));
+    });
     while (alarm !== null && alarm < at("08:21")) {
       vi.setSystemTime(alarm);
       await runDurableObjectAlarm(trips(env, trip.id));
-      expect(alarm - last).toBeGreaterThanOrEqual(MINUTE);
-      last = alarm;
-      calls = sent.length;
       alarm = await alarmOf(trip.id);
     }
     // The first ride runs 2 minutes late, so every minute from 06:32 to the end of the transfer's
     // window (86, to 07:57); every 2 minutes on the second ride, on time (6, 07:59 to 08:09);
     // every minute in the 10 before the alighting (10, 08:11 to 08:20).
-    expect(calls).toBe(86 + 6 + 10);
+    const calls = 86 + 6 + 10;
+    expect(callTimes).toHaveLength(calls);
+    for (let i = 1; i < callTimes.length; i++) {
+      expect((callTimes[i] ?? 0) - (callTimes[i - 1] ?? 0)).toBeGreaterThanOrEqual(MINUTE);
+    }
+    // Each counted by the budget, with the search and the trip stored: one minute holds one
+    // call, the day all of them.
+    const day = await runInDurableObject(budget(env), (_instance, state) =>
+      state.storage.sql.exec<{ day: number }>("SELECT day FROM total").one().day,
+    );
+    expect(day).toBe(2 + calls);
   });
 });

@@ -22,7 +22,7 @@ import {
 } from "./ojp";
 import type { Leg } from "./timeline";
 import { readStops, stopRefPattern } from "./stops";
-import { compactLegs, type OjpTrip, readTripDelivery, OjpFormatError } from "./trips";
+import { compactLegs, failureCause, type OjpTrip, readTripDelivery, OjpFormatError } from "./trips";
 
 // The companion's search (docs/api.md, *Trip search*): stops by name, then connections between
 // two of them, each as the timeline's legs. A connection's `ref` is what the trip store takes
@@ -48,7 +48,7 @@ export function upstreamFailure(thrown: unknown): Response {
     return error(503, "open data is busy; try again", { "retry-after": "60" });
   }
   if (thrown instanceof OjpError || thrown instanceof OjpFormatError) {
-    console.error("OJP failed:", thrown.message);
+    console.error("OJP failed:", failureCause(thrown));
     return error(502, "open data unavailable");
   }
   throw thrown;
@@ -154,7 +154,8 @@ export async function searchTrips(request: Request, env: Env): Promise<Response>
   try {
     const root = await postOjp(call, tripRequest(call, { from, to, at: new Date(atMs), arriveBy }));
     const delivery = readTripDelivery(root);
-    for (const reason of delivery.skipped) console.warn("OJP trip skipped:", reason);
+    // How many, not why: the reasons name stops.
+    if (delivery.skipped.length > 0) console.warn("OJP trips skipped:", delivery.skipped.length);
     // A trip of walks only is no connection: the timeline needs a ride, and when OJP finds
     // nothing but walks, the answer is an empty list, not a failure.
     trips = delivery.trips.filter((trip) => trip.legs.some((leg) => leg.kind === "ride"));
@@ -181,7 +182,7 @@ export async function searchTrips(request: Request, env: Env): Promise<Response>
     } catch (thrown) {
       // One trip OJP wrote in a shape the timeline cannot carry does not sink the others.
       if (!(thrown instanceof OjpFormatError)) throw thrown;
-      console.warn("OJP trip skipped:", thrown.message);
+      console.warn("OJP trips skipped:", 1);
     }
   }
   if (connections.length === 0 && trips.length > 0) {

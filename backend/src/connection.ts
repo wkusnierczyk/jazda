@@ -116,7 +116,7 @@ export async function findConnection(call: OjpCall, ref: ConnectionRef): Promise
   }
   if (delivery.trips.length === 0) {
     if (delivery.skipped.length > 0) {
-      throw new OjpError("unavailable", `no trip the timeline can carry: ${delivery.skipped.join("; ")}`);
+      throw new OjpError("unavailable", "no trip the timeline can carry");
     }
     // No trips at all: nothing found, unless OJP reports a failure.
     failedEmpty(root);

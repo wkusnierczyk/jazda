@@ -74,6 +74,9 @@ export async function createTrip(request: Request, env: Env): Promise<Response> 
   if (caller instanceof Response) return caller;
   const refused = companionOnly(caller.device.kind);
   if (refused) return refused;
+  if (!(await users(env, caller.userId).hasRoomForTrip())) {
+    return error(409, "too many trips stored; delete one first");
+  }
   const call = ojpCall(env);
   if (!call) return notConfigured();
   const busy = await planningBudget(env);
@@ -185,6 +188,11 @@ export async function clearActiveTrip(request: Request, env: Env): Promise<Respo
 }
 
 async function activate(env: Env, caller: Caller, id: string | null): Promise<Response> {
+  // A trip that has ended, or is not the user's, changes nothing.
+  if (id !== null && (await trips(env, id).read(caller.userId)) === null) {
+    await users(env, caller.userId).forgetTrip(id);
+    return error(404, "no such trip");
+  }
   const result = await users(env, caller.userId).setActive(id);
   if (result.status === "not-found") return error(404, "no such trip");
   await deactivate(env, caller.userId, result.previousActive, result.gen);

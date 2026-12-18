@@ -366,11 +366,21 @@ export class User extends DurableObject<Env> {
       .map(toSummary);
   }
 
-  /** Whether the user has this trip. */
-  hasTrip(tripId: string): boolean {
+  /** The active trip's id, as listed; `null` for none, or a user that no longer exists. */
+  activeTrip(): string | null {
+    if (!this.hasSchema()) return null;
+    return (
+      this.sql
+        .exec<{ id: string }>("SELECT id FROM trips WHERE active = 1 AND keep_until > ?", Date.now())
+        .toArray()[0]?.id ?? null
+    );
+  }
+
+  /** Whether the user may list one more trip; `addTrip` decides, this saves a call to OJP. */
+  hasRoomForTrip(): boolean {
     if (!this.hasSchema()) return false;
-    const row = this.findTrip(tripId);
-    return row !== undefined;
+    this.pruneTrips(Date.now());
+    return this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM trips").one().n < MAX_TRIPS;
   }
 
   /**

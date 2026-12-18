@@ -198,6 +198,8 @@ describe("POST /api/trips", () => {
     answerOjp(() => xmlResponse(recording("transfer")));
     const response = await call("/api/trips", { token: companion.token, body: { ref } });
     expect(response.status).toBe(409);
+    // Refused before open data is asked.
+    expect(sent).toHaveLength(0);
     const listed = await call("/api/trips", { token: companion.token });
     expect((await listed.json<{ trips: unknown[] }>()).trips).toHaveLength(MAX_TRIPS);
   });
@@ -389,6 +391,53 @@ describe("activation from requests at once", () => {
     expect(await alarmOf(created.trip.id)).toBe(end);
     expect(await trip.setActive(userId, true, 6)).toBe(true);
     expect(await alarmOf(created.trip.id)).toBeLessThan(end);
+  });
+});
+
+describe("activation requests at once", () => {
+  it("leave one monitor running: the trip the user lists as active", async () => {
+    const { companion } = await pairNewUser();
+    const firstRef = await transferRef(companion.token, 0);
+    const secondRef = await transferRef(companion.token, 1);
+    const first = await createTrip(companion.token, firstRef, false);
+    const second = await createTrip(companion.token, secondRef, false);
+    const ends = new Map([
+      [first.trip.id, shifted("2026-03-12T08:21:00Z") + TRIP_GRACE_MS],
+      [second.trip.id, shifted("2026-03-12T09:21:00Z") + TRIP_GRACE_MS],
+    ]);
+    for (let round = 0; round < 3; round++) {
+      await Promise.all([
+        call("/api/trips/active", { token: companion.token, method: "PUT", body: { id: first.trip.id } }),
+        call("/api/trips/active", { token: companion.token, method: "PUT", body: { id: second.trip.id } }),
+        call("/api/trips/active", { token: companion.token, method: "DELETE" }),
+      ]);
+      const listed = await call("/api/trips", { token: companion.token });
+      const { trips: summaries } = await listed.json<{ trips: TripSummary[] }>();
+      for (const summary of summaries) {
+        const alarm = await alarmOf(summary.id);
+        // A monitor runs (its alarm comes before the trip's end) exactly when it is listed active.
+        expect(alarm !== null && alarm < (ends.get(summary.id) ?? 0)).toBe(summary.active);
+      }
+    }
+  });
+
+  it("change nothing when the trip asked for has ended", async () => {
+    const { companion, created } = await userWithTrip(true);
+    const secondRef = await transferRef(companion, 1);
+    await createTrip(companion, secondRef, false);
+    // The first trip ends; the second, stored later, has not.
+    vi.setSystemTime(shifted("2026-03-12T08:21:00Z") + TRIP_GRACE_MS);
+    const listed = await (await call("/api/trips", { token: companion })).json<{ trips: TripSummary[] }>();
+    const second = listed.trips.find((t) => t.id !== created.trip.id);
+    await call("/api/trips/active", { token: companion, method: "PUT", body: { id: second?.id } });
+    const response = await call("/api/trips/active", {
+      token: companion,
+      method: "PUT",
+      body: { id: created.trip.id },
+    });
+    expect(response.status).toBe(404);
+    const active = await call("/api/trips/active", { token: companion });
+    expect((await active.json<{ timeline: Timeline }>()).timeline.tripId).toBe(second?.id);
   });
 });
 

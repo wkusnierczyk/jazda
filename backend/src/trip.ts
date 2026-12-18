@@ -14,7 +14,7 @@ import {
 import { OJP_REQUESTOR_REF } from "./config";
 import { type RefineTrip, writeTripResult } from "./refine";
 import type { Leg, Timeline } from "./timeline";
-import { compactLegs, OjpFormatError, type OjpTrip, readTripDelivery } from "./trips";
+import { compactLegs, failureCause, OjpFormatError, type OjpTrip, readTripDelivery } from "./trips";
 import { descendants } from "./xml";
 import type { User } from "./user";
 
@@ -113,13 +113,18 @@ function keepPositions(previous: Leg[], next: Leg[]): void {
   next.forEach((leg, i) => {
     const before = previous[i];
     if (leg.kind !== "ride" || before?.kind !== "ride") return;
-    leg.stops.forEach((stop, j) => {
+    leg.stops = leg.stops.map((stop, j) => {
       const was = before.stops[j];
-      if (stop.lat !== undefined || was?.n !== stop.n) return;
-      if (was.lat !== undefined && was.lon !== undefined) {
-        stop.lat = was.lat;
-        stop.lon = was.lon;
-      }
+      if (stop.lat !== undefined || was?.n !== stop.n) return stop;
+      if (was.lat === undefined || was.lon === undefined) return stop;
+      // In the order the compaction writes a stop's keys, so that the same stop compares equal.
+      const { cancelled, ...rest } = stop;
+      return {
+        ...rest,
+        lat: was.lat,
+        lon: was.lon,
+        ...(cancelled === undefined ? {} : { cancelled }),
+      };
     });
   });
 }
@@ -226,7 +231,13 @@ export class Trip extends DurableObject<Env> {
     if (!row) return false;
     if (gen < row.active_gen) return true;
     if ((row.active === 1) !== active) {
-      this.update("active = ?, failures = 0, retry_at = 0, active_gen = ?", active ? 1 : 0, gen);
+      // A monitor starts afresh: what an earlier one saw is not a change to act on now.
+      this.update(
+        `active = ?, failures = 0, retry_at = 0, pending_change = 0, infeasible = 0,
+         active_gen = ?`,
+        active ? 1 : 0,
+        gen,
+      );
     } else {
       this.update("active_gen = ?", gen);
     }
@@ -267,11 +278,16 @@ export class Trip extends DurableObject<Env> {
       await this.end();
       return;
     }
-    if (row.active === 1) {
-      const plan = planRefresh(legs, row.attempted_at, row.pending_change === 1, now);
-      if (plan && Math.max(plan.at, row.retry_at) <= now) await this.refresh(plan.urgent);
+    try {
+      if (row.active === 1) {
+        const plan = planRefresh(legs, row.attempted_at, row.pending_change === 1, now);
+        if (plan && Math.max(plan.at, row.retry_at) <= now) await this.refresh(plan.urgent);
+      }
+    } finally {
+      // Whatever the refresh did, even throw, the next alarm is set: a throw retried by
+      // Cloudflare finds the trip tried, and the trip's deletion is never lost.
+      await this.schedule(Date.now());
     }
-    await this.schedule(Date.now());
   }
 
   /** Sets the alarm for the next refresh, or for the deletion when none comes before it. */
@@ -292,6 +308,22 @@ export class Trip extends DurableObject<Env> {
    * anything but `fetchedAt` changed. Every failure is caught and backs off.
    */
   private async refresh(urgent: boolean): Promise<void> {
+    // The user's listing is what is active: a monitor a lost request failed to stop, or of a
+    // user since deleted, stops itself here before it spends anything.
+    const before = this.load();
+    if (!before) return;
+    let listed: string | null;
+    try {
+      listed = await this.user(before.user_id).activeTrip();
+    } catch (thrown) {
+      console.error("user unreachable:", thrown instanceof Error ? thrown.name : "error");
+      this.failed(Date.now());
+      return;
+    }
+    if (listed !== before.id) {
+      this.update("active = 0, pending_change = 0, infeasible = 0");
+      return;
+    }
     let verdict;
     try {
       verdict = await budget(this.env).take(urgent ? "urgent" : "routine");
@@ -325,7 +357,7 @@ export class Trip extends DurableObject<Env> {
         : await this.search(call, JSON.parse(row.query) as ConnectionRef);
     } catch (thrown) {
       if (!(thrown instanceof OjpError || thrown instanceof OjpFormatError)) throw thrown;
-      console.warn("trip refresh failed:", thrown.message);
+      console.warn("trip refresh failed:", failureCause(thrown));
       this.failed(Date.now());
       return;
     }
@@ -344,7 +376,7 @@ export class Trip extends DurableObject<Env> {
       legs = compactLegs(fetched.trip);
     } catch (thrown) {
       if (!(thrown instanceof OjpFormatError)) throw thrown;
-      console.warn("trip refresh unreadable:", thrown.message);
+      console.warn("trip refresh failed:", failureCause(thrown));
       this.failed(Date.now());
       return;
     }
@@ -405,7 +437,7 @@ export class Trip extends DurableObject<Env> {
     const trip =
       delivery.trips.find((t) => t.id === refine.resultId) ?? delivery.trips[0];
     if (!trip) {
-      const why = [...codes, ...delivery.skipped].join(", ") || "no trip";
+      const why = codes.join(", ") || `${String(delivery.skipped.length)} trips skipped`;
       throw new OjpError("unavailable", `OJP refined nothing: ${why}`);
     }
     return { kind: "trip", trip, respondedAt: delivery.respondedAt };
