@@ -27,6 +27,17 @@
     <string id="TripChange">1 change</string>
     <string id="TripChanges">$1$ changes</string>
     <string id="Age">Data $1$ min old</string>
+    <!-- Why the trip is not stored as fetched (source/TripStore.mc), and since when: $1$ the time,
+         $2$ one of the reasons below. -->
+    <string id="StoreFault">Not saved $1$: $2$</string>
+    <string id="StoreCutOff">cut off</string>
+    <string id="StoreLowMemory">low memory</string>
+    <string id="StoreFull">storage full</string>
+    <string id="StoreTooLarge">trip too large</string>
+    <string id="StoreUnknown">unknown</string>
+    <!-- With Debug info on: the trip store's last write, its writes, deletes, milliseconds, and the
+         least free memory before a write in KB. -->
+    <string id="StoreFigures">W$1$ D$2$ $3$ ms $4$ KB</string>
 
     <!-- The settings, on the phone (resources/settings) and on the watch (source/SettingsMenu.mc),
          each under one name in both. -->
@@ -34,4 +45,6 @@
     <string id="DebugLabel">Debug info</string>
     <string id="On">On</string>
     <string id="Off">Off</string>
+    <!-- With Debug info on, the watch's menu only: the trip store's sizes measured (source/Probe.mc). -->
+    <string id="ProbeLabel">Storage probe</string>
 </resources>

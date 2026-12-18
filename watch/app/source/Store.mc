@@ -5,7 +5,8 @@ import Toybox.System;
 // The pairing's small stored values (docs/architecture.md, On the watch: small values): the token and
 // the device id once paired, and while pairing the code shown with its claim secret, so that an app
 // closed and opened again within the claim window resumes the same pairing rather than asking for a
-// new code. Each is one short string; app storage is encrypted on the watch. The trip's keys are #26's.
+// new code. Each is one short string; app storage is encrypted on the watch. The trip's keys are
+// TripStore's, which load attaches.
 module Store {
 
     const TOKEN = "token";
@@ -20,14 +21,17 @@ module Store {
     // No value longer than this, in characters, is written.
     const LONGEST = 256;
 
-    // A Session from what is stored. A code without its secret, or the other way round, is no pairing.
-    function load(now as Number) as Session {
+    // A Session from what is stored, with the trip store attached (shelf, which logs its writes when
+    // log is set) and, when paired, the stored trip. A code without its secret, or the other way
+    // round, is no pairing.
+    function load(now as Number, shelf as Shelf) as Session {
         var s = new Session(string(Storage.getValue(TOKEN)), string(Storage.getValue(DEVICE)),
             string(Storage.getValue(CODE)), string(Storage.getValue(SECRET)), now);
         var at = Storage.getValue(CODE_AT);
         if (s.code != null && at instanceof Number) {
             s.codeAt = at;
         }
+        s.attach(new TripStore(shelf), now);
         return s;
     }
 

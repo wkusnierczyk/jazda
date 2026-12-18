@@ -20,7 +20,7 @@ module StoreTest {
     (:test)
     function nothingStoredIsUnpaired(logger as Logger) as Boolean {
         clear();
-        var s = Store.load(NOW);
+        var s = Store.load(NOW, new Shelf());
         return !s.paired() && s.code == null && s.request(NOW, true) == Session.CODE;
     }
 
@@ -35,7 +35,7 @@ module StoreTest {
         s.changed = true;
         Store.save(s);
         Test.assertMessage(!s.changed, "saved");
-        var back = Store.load(NOW);
+        var back = Store.load(NOW, new Shelf());
         Test.assertMessage("K7M3QX".equals(back.code) && "sample-claim-secret".equals(back.claimSecret)
             && !back.paired(), "pairing back");
         Test.assertMessage(back.codeAt == NOW - 60, "codeAt back");
@@ -46,7 +46,7 @@ module StoreTest {
         s.deviceId = "sample-device";
         s.changed = true;
         Store.save(s);
-        back = Store.load(NOW);
+        back = Store.load(NOW, new Shelf());
         Test.assertMessage("jz1.sample.secret".equals(back.token) && "sample-device".equals(back.deviceId)
             && back.code == null && Storage.getValue(Store.CODE) == null, "token back");
         s.token = null;
@@ -74,7 +74,7 @@ module StoreTest {
     function aValueOfAnotherTypeIsNothing(logger as Logger) as Boolean {
         clear();
         Storage.setValue(Store.TOKEN, 42);
-        var s = Store.load(NOW);
+        var s = Store.load(NOW, new Shelf());
         clear();
         return !s.paired();
     }

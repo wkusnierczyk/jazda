@@ -5,9 +5,11 @@ import Toybox.Time.Gregorian;
 import Toybox.WatchUi;
 
 // The placeholder screen (#16, #24), until the trip pages from the UX mock replace it (#25): while
-// unpaired, the pairing code; once paired, the active trip's essentials and its data's age, or the
-// app's name; then the status line (Session.status), the version, and with debug information on, the
-// commit it was built from. Lines are centred as one block, each cut to fit the screen's width.
+// unpaired, the pairing code; once paired, the active trip's essentials and its data's age, amber when
+// it counts as old (Age), and why the trip could not be stored, if it could not; or the app's name;
+// then the status line (Session.status), the version, and with debug information on, the commit it
+// was built from and the trip store's last write. Lines are centred as one block, each cut to fit the
+// screen's width.
 class HomeView extends WatchUi.View {
 
     // From the build's stamp (the Makefile's STAMP), or Unknown in a build make did not stamp.
@@ -25,6 +27,8 @@ class HomeView extends WatchUi.View {
         dc.clear();
         var lines = [] as Array<String>;
         var fonts = [] as Array<Graphics.FontDefinition>;
+        // The colour of each line that is not the first's or the rest's default (draw).
+        var colours = {} as Dictionary<Number, Number>;
         var s = Link.session();
         var now = Time.now().value();
         var trip = s != null ? s.trip : null;
@@ -46,6 +50,9 @@ class HomeView extends WatchUi.View {
                     : Lang.format(text(Rez.Strings.TripChanges), [changes]));
                 fonts.add(Graphics.FONT_XTINY);
             }
+            if (s.ageState(now) == Age.AMBER) {
+                colours.put(lines.size(), Home.AMBER);
+            }
             lines.add(Lang.format(text(Rez.Strings.Age), [Home.ageMinutes(now, trip.get("fetchedAt") as Number)]));
             fonts.add(Graphics.FONT_XTINY);
         } else {
@@ -57,6 +64,12 @@ class HomeView extends WatchUi.View {
                 fonts.add(Graphics.FONT_XTINY);
             }
         }
+        var st = s != null && s.paired() ? s.store : null;
+        var fault = st != null ? st.fault : null;
+        if (fault != null) {
+            lines.add(faultText(fault));
+            fonts.add(Graphics.FONT_XTINY);
+        }
         if (s != null) {
             var status = statusText(s, now);
             if (status != null) {
@@ -64,15 +77,22 @@ class HomeView extends WatchUi.View {
                 fonts.add(Graphics.FONT_XTINY);
             }
         }
-        var footer = Home.footer(_version, _commit, Settings.debug());
+        var debug = Settings.debug();
+        var footer = Home.footer(_version, _commit, debug);
         for (var i = 0; i < footer.size(); i++) {
             lines.add(footer[i]);
             fonts.add(Graphics.FONT_XTINY);
         }
-        draw(dc, lines, fonts);
+        if (debug && st != null && st.shelf.leastFree >= 0) {
+            var sh = st.shelf;
+            lines.add(Lang.format(text(Rez.Strings.StoreFigures), [sh.writes, sh.deletes, sh.ms, sh.leastFree / 1024]));
+            fonts.add(Graphics.FONT_XTINY);
+        }
+        draw(dc, lines, fonts, colours);
     }
 
-    private function draw(dc as Graphics.Dc, lines as Array<String>, fonts as Array<Graphics.FontDefinition>) as Void {
+    private function draw(dc as Graphics.Dc, lines as Array<String>, fonts as Array<Graphics.FontDefinition>,
+            colours as Dictionary<Number, Number>) as Void {
         var heights = [] as Array<Number>;
         for (var i = 0; i < lines.size(); i++) {
             heights.add(dc.getFontHeight(fonts[i]));
@@ -82,13 +102,32 @@ class HomeView extends WatchUi.View {
         var width = dc.getWidth() * 4 / 5;
         for (var i = 0; i < lines.size(); i++) {
             var line = Graphics.fitTextToArea(lines[i], fonts[i], width, heights[i], true);
-            dc.setColor(i == 0 ? Graphics.COLOR_WHITE : Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+            var colour = colours.get(i);
+            if (colour == null) {
+                colour = i == 0 ? Graphics.COLOR_WHITE : Graphics.COLOR_LT_GRAY;
+            }
+            dc.setColor(colour, Graphics.COLOR_TRANSPARENT);
             dc.drawText(x, tops[i], fonts[i], line, Graphics.TEXT_JUSTIFY_CENTER);
         }
     }
 
     private function stop(name as String, platform as String?) as String {
         return platform != null ? Lang.format(text(Rez.Strings.TripPlatform), [name, platform]) : name;
+    }
+
+    // Why the trip is not stored as fetched, and since when (TripStore.fault): a write cut off (found at
+    // launch), short of memory, the store full, or the trip too large to store.
+    private function faultText(fault as Dictionary<String, Object>) as String {
+        var ids = {
+            "writing" => Rez.Strings.StoreCutOff,
+            "lowMemory" => Rez.Strings.StoreLowMemory,
+            "full" => Rez.Strings.StoreFull,
+            "tooLarge" => Rez.Strings.StoreTooLarge
+        } as Dictionary<String, ResourceId>;
+        var id = ids.get(fault.get("code") as String);
+        var at = fault.get("at");
+        return Lang.format(text(Rez.Strings.StoreFault), [at instanceof Number ? Home.clock(at) : "--:--",
+            text(id != null ? id : Rez.Strings.StoreUnknown)]);
     }
 
     // The status line's text, or null when there is nothing to say.
@@ -131,6 +170,9 @@ class HomeDelegate extends WatchUi.BehaviorDelegate {
 }
 
 module Home {
+
+    // The data age's colour once it counts as old (Age.AMBER).
+    const AMBER = 0xFFAA00;
 
     // The screen's last lines: the version, and with debug information on, the commit.
     function footer(version as String, commit as String, debug as Boolean) as Array<String> {

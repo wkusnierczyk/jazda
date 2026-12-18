@@ -21,6 +21,11 @@ module Trip {
     // The watch's fetches and the data's age).
     const SPAN_LEAD = 3600;
 
+    // A trip ends this long after its last expected arrival, by the watch's clock, as the backend keeps
+    // a trip an hour after its last arrival (docs/architecture.md, Storage and persistence): long
+    // enough that a delay the watch has not heard of, in a tunnel, does not end the trip under way.
+    const GRACE = 3600;
+
     // The earliest time the contract allows, 2020-01-01, so that a zero, a relative time or a negative
     // one is caught; the latest is the most a Number holds.
     const TIME_LEAST = 1577836800;
@@ -186,7 +191,7 @@ module Trip {
     // The header the watch keeps for a timeline check has passed, under the stored trip index's names
     // (docs/architecture.md, On the watch: small values): v, tripId, rev and fetchedAt from the
     // timeline; got, when the watch first held this tripId (held's got for the same tripId, else now);
-    // spanFrom and spanTo. Kept in memory here; storing it, with the legs, is #26's.
+    // spanFrom and spanTo. TripStore stores it as the index, with the legs.
     function index(t as Dictionary<String, Object?>, held as Dictionary<String, Number or String>?, now as Number)
             as Dictionary<String, Number or String> {
         var tripId = t.get("tripId") as String;
@@ -204,5 +209,10 @@ module Trip {
             "spanFrom" => s[0],
             "spanTo" => s[1]
         };
+    }
+
+    // Whether a trip whose last expected arrival is spanTo has ended at now: GRACE after it.
+    function isOver(spanTo as Number, now as Number) as Boolean {
+        return now - spanTo >= GRACE;
     }
 }

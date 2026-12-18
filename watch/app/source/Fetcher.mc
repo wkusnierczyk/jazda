@@ -19,7 +19,9 @@ class Fetcher {
     private var _backend as String;
 
     function initialize() {
-        session = Store.load(Time.now().value());
+        var shelf = new Shelf();
+        shelf.log = true;
+        session = Store.load(Time.now().value(), shelf);
         _timer = new Timer.Timer();
         _backend = WatchUi.loadResource(Rez.Strings.Backend) as String;
     }
@@ -42,6 +44,7 @@ class Fetcher {
             return;
         }
         var now = Time.now().value();
+        session.expire(now);
         var connected = System.getDeviceSettings().connectionAvailable;
         var kind = session.request(now, connected);
         if (session.abandoned) {
@@ -71,13 +74,16 @@ class Fetcher {
         // The device log (GARMIN/Apps/LOGS/Jazda.TXT, when make sideload has created it): the time, the
         // code, the status (Session's enum), the seconds to the next request, and the pairing code the
         // screen shows; never a token, a claim secret or the trip. A late answer dropped is logged as such.
+        // The trip store's writes log themselves (Shelf), and a write that did not complete its code.
         if (!session.answerTo(context as Number, code, data, now)) {
             System.println(now + " drop " + code);
             return;
         }
         var shown = session.shown(now);
+        var st = session.store;
+        var fault = st != null ? st.fault : null;
         System.println(now + " answer " + code + " status " + session.status(now) + " next " + (session.due - now)
-            + (shown != null ? " code " + shown : ""));
+            + (shown != null ? " code " + shown : "") + (fault != null ? " stored " + fault.get("code") : ""));
         Store.save(session);
         onWake();
     }
