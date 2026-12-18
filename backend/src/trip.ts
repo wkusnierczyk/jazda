@@ -199,13 +199,18 @@ export class Trip extends DurableObject<Env> {
   async readWithRefresh(
     userId: string,
   ): Promise<{ timeline: string; refreshAt: number | null } | null> {
-    const row = this.owned(userId, Date.now());
+    const now = Date.now();
+    const row = this.owned(userId, now);
     if (!row) return null;
-    const alarm = await this.ctx.storage.getAlarm();
     const legs = (JSON.parse(row.timeline) as Timeline).legs;
-    const refreshing =
-      row.active === 1 && alarm !== null && alarm < deleteAt(legs, row.planned_arrival);
-    return { timeline: row.timeline, refreshAt: refreshing ? Math.ceil(alarm / 1000) : null };
+    const arrival = lastArrival(legs);
+    if (row.active !== 1 || arrival === null || now >= arrival) {
+      return { timeline: row.timeline, refreshAt: null };
+    }
+    // While the alarm runs, it is consumed: a refresh is under way, due now.
+    const alarm = (await this.ctx.storage.getAlarm()) ?? now;
+    if (alarm >= deleteAt(legs, row.planned_arrival)) return { timeline: row.timeline, refreshAt: null };
+    return { timeline: row.timeline, refreshAt: Math.ceil(alarm / 1000) };
   }
 
   /**
@@ -246,12 +251,18 @@ export class Trip extends DurableObject<Env> {
     const now = Date.now();
     const legs = (JSON.parse(row.timeline) as Timeline).legs;
     if (now >= deleteAt(legs, row.planned_arrival)) {
-      // The listing goes first, so the user never lists a trip that has no object behind it;
-      // if the user cannot be reached, the listing ends by itself (`keep_until`).
+      // The listing goes first, so the user never lists a trip that has no object behind it. If
+      // the user cannot be reached, the trip (no longer served: `owned`) tries again in a minute,
+      // until the longest a trip is kept; past that, the user's own alarm drops the listing.
       try {
         await this.user(row.user_id).forgetTrip(row.id);
       } catch (thrown) {
         console.error("trip listing not dropped:", thrown instanceof Error ? thrown.name : "error");
+        const last = row.planned_arrival * 1000 + TRIP_KEEP_MAX_MS;
+        if (now < last) {
+          await this.ctx.storage.setAlarm(Math.min(now + REFRESH_BACKOFF.base, last));
+          return;
+        }
       }
       await this.end();
       return;
@@ -294,6 +305,9 @@ export class Trip extends DurableObject<Env> {
     const now = Date.now();
     const row = this.load();
     if (row?.active !== 1 || now - row.attempted_at < REFRESH.urgent) return;
+    // Nor past the arrival, if the budget took that long.
+    const stored = (JSON.parse(row.timeline) as Timeline).legs;
+    if (planRefresh(stored, row.attempted_at, row.pending_change === 1, now) === null) return;
     if (!verdict.allowed) {
       // Stretched, not failed: the next try is when the budget has room again.
       this.update("retry_at = ?", now + verdict.retryAfterSeconds * 1000);

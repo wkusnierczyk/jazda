@@ -5,7 +5,7 @@ import { Budget, budget } from "../src/budget";
 import { OJP_BUDGET, REFRESH, REFRESH_BACKOFF, TRIP_GRACE_MS } from "../src/config";
 import type { Ride, Timeline } from "../src/timeline";
 import { trips } from "../src/trip";
-import type { TripSummary } from "../src/user";
+import { type TripSummary, User } from "../src/user";
 import { call, pairNewUser } from "./helpers";
 import {
   answerOjp,
@@ -210,6 +210,58 @@ describe("the monitor's refresh", () => {
     await runAlarm(trip.id, "06:32", () => xmlResponse(recording("refine/transfer")));
     expect(sent).toHaveLength(1);
     expect(await alarmOf(trip.id)).toBe(at("06:33") + 10_000);
+  });
+
+  it("tells the watch a refresh is under way while the alarm awaits OJP", async () => {
+    const { trip, watch } = await storedTrip();
+    let during: Read | undefined;
+    vi.setSystemTime(at("06:32"));
+    answerOjp(async () => {
+      during = await read(watch);
+      return xmlResponse(recording("refine/transfer"));
+    });
+    expect(await runDurableObjectAlarm(trips(env, trip.id))).toBe(true);
+    expect(sent).toHaveLength(1);
+    expect(during?.refreshAt).toBe(at("06:32") / 1000);
+  });
+
+  it("says no refresh is to come once the trip has arrived, before its alarm has run", async () => {
+    const { watch } = await storedTrip();
+    vi.setSystemTime(at("08:22"));
+    const after = await read(watch);
+    expect(after.timeline.tripId).toBeDefined();
+    expect(after.refreshAt).toBeUndefined();
+  });
+
+  it("calls nothing when a slow budget answers past the arrival", async () => {
+    const { trip } = await storedTrip();
+    await runAlarm(trip.id, "08:15", () => xmlResponse(recording("refine/transfer")));
+    const spy = vi.spyOn(Budget.prototype, "take");
+    spy.mockImplementation(function (this: Budget, kind) {
+      vi.setSystemTime(at("08:22"));
+      spy.mockRestore();
+      return this.take(kind);
+    });
+    await runAlarm(trip.id, "08:20", () => xmlResponse(recording("refine/transfer")));
+    expect(sent).toHaveLength(0);
+  });
+
+  it("keeps trying to drop the listing when the user cannot be reached", async () => {
+    const { trip, companion } = await storedTrip(false);
+    const end = at("08:21") + TRIP_GRACE_MS;
+    const spy = vi.spyOn(User.prototype, "forgetTrip");
+    spy.mockImplementation(() => {
+      throw new Error("sample: user unreachable");
+    });
+    vi.setSystemTime(end);
+    expect(await runDurableObjectAlarm(trips(env, trip.id))).toBe(true);
+    // Kept, though no longer served, and tried again in a minute.
+    expect(await alarmOf(trip.id)).toBe(end + REFRESH_BACKOFF.base);
+    spy.mockRestore();
+    vi.setSystemTime(end + REFRESH_BACKOFF.base);
+    expect(await runDurableObjectAlarm(trips(env, trip.id))).toBe(true);
+    expect(await alarmOf(trip.id)).toBeNull();
+    expect(await (await call("/api/trips", { token: companion })).json()).toEqual({ trips: [] });
   });
 
   it("never calls OJP twice within a minute, however often the alarm runs", async () => {
