@@ -222,6 +222,51 @@ describe("POST /api/trips/search", () => {
     expect((await searchAs(companion.token, tripQuery)).status).toBe(502);
   });
 
+  /** An OJP trip answer with no trips and this inside its delivery. */
+  function noTrips(inside: string): string {
+    return `<OJP xmlns="http://www.vdv.de/ojp" xmlns:siri="http://www.siri.org.uk/siri"><OJPResponse><siri:ServiceDelivery>
+      <OJPTripDelivery><siri:ResponseTimestamp>2026-03-12T06:31:00Z</siri:ResponseTimestamp>${inside}
+      </OJPTripDelivery></siri:ServiceDelivery></OJPResponse></OJP>`;
+  }
+
+  it.each([
+    [
+      "with a free-text ErrorText",
+      `<siri:Status>false</siri:Status><ErrorCondition><siri:ErrorText>No trip found</siri:ErrorText>
+       <TripProblemType>TRIP_NOTRIPFOUND</TripProblemType></ErrorCondition>`,
+    ],
+    [
+      "with a note beside it",
+      `<ErrorCondition><TripProblemType>TRIP_NOTRIPFOUND</TripProblemType></ErrorCondition>
+       <ErrorCondition><OJPGenericProblemType>OJPGENERIC_PROJECTION_ROUTE_TRACK_PROBLEM</OJPGenericProblemType></ErrorCondition>`,
+    ],
+    [
+      "as a note alone",
+      `<ErrorCondition><TripProblemType>TRIP_RESTRICTEDRESULTSDROPPED</TripProblemType></ErrorCondition>`,
+    ],
+  ])("answers no connections when OJP found none, %s", async (_what, inside) => {
+    const { companion } = await pairNewUser();
+    ojpAnswers(xmlAnswer(noTrips(inside)));
+    const response = await searchAs(companion.token, tripQuery);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ connections: [] });
+  });
+
+  it.each(["TRIP_DATEOUTOFRANGE", "TRIP_ORIGINEQUIVALENT", "TRIP_ORIGINDESTINATIONIDENTICAL"])(
+    "answers 400 when OJP refuses the request with %s",
+    async (code) => {
+      const { companion } = await pairNewUser();
+      ojpAnswers(
+        xmlAnswer(
+          noTrips(
+            `<siri:Status>false</siri:Status><ErrorCondition><TripProblemType>${code}</TripProblemType></ErrorCondition>`,
+          ),
+        ),
+      );
+      expect((await searchAs(companion.token, tripQuery)).status).toBe(400);
+    },
+  );
+
   it("answers 404 when OJP does not know a stop", async () => {
     const { companion } = await pairNewUser();
     ojpAnswers(

@@ -179,13 +179,47 @@ export async function postOjp(call: OjpCall, body: string): Promise<XmlElement> 
   return root;
 }
 
-/**
- * The problem codes that mean "nothing matched", not "something failed": an answer with no
- * results and only these is an empty list; with any other, OJP failed.
- */
+/** The problem codes that mean "nothing matched": the answer is an empty list, whatever else. */
 export const NO_MATCH_PROBLEMS: ReadonlySet<string> = new Set([
   "TRIP_NOTRIPFOUND",
   "LOCATION_NORESULTS",
+]);
+
+/**
+ * The problem codes that are notes beside an answer, not failures (OJP 2.0 XSD,
+ * `TripProblemTypeEnumeration` and the others). Any code that is neither these nor a no-match
+ * is taken for a failure, so that an unknown one is never read as "nothing found".
+ */
+export const NOTE_PROBLEMS: ReadonlySet<string> = new Set([
+  "TRIP_REALTIMEINCOMPLETE",
+  "TRIP_ITTIMEEXTENDED",
+  "TRIP_ITMODECHANGED",
+  "TRIP_INCONVENIENTWAITING",
+  "TRIP_RESTRICTEDRESULTSDROPPED",
+  "LOCATION_USAGEIGNORED",
+  "OJPGENERIC_PROJECTION_ROUTE_TRACK_PROBLEM",
+  "OJPGENERIC_EXCEPTIONFROMREQUESTEDLANGUAGE",
+]);
+
+/**
+ * The problem codes that say the request itself was wrong: a time outside the timetable OJP
+ * holds, or the same place twice under two references.
+ */
+export const REQUEST_PROBLEMS: ReadonlySet<string> = new Set([
+  "TRIP_DATETIMEERROR",
+  "TRIP_DATEOUTOFRANGE",
+  "TRIP_DEPARTUREAFTERARRIVAL",
+  "TRIP_ORIGINDESTINATIONIDENTICAL",
+  "TRIP_ORIGINEQUIVALENT",
+  "TRIP_DESTINATIONEQUIVALENT",
+]);
+
+/** The problem codes that say a stop of the request is not known. */
+export const UNKNOWN_PLACE_PROBLEMS: ReadonlySet<string> = new Set([
+  "TRIP_ORIGINUNKNOWN",
+  "TRIP_DESTINATIONUNKNOWN",
+  "TRIP_NOORIGIN",
+  "TRIP_NODESTINATION",
 ]);
 
 /** Whether any `Status` of the answer, the service delivery's or the service's, is false. */
@@ -196,19 +230,21 @@ export function statusFalse(root: XmlElement): boolean {
   });
 }
 
-/** The problem codes an OJP delivery reports (`TRIP_NOTRIPFOUND`, ...), in document order. */
+/**
+ * The problem codes an OJP delivery reports (`TRIP_NOTRIPFOUND`, ...). A `siri:ErrorText` is
+ * free text and counts only when it is a code itself, as the platform sometimes repeats one there.
+ */
 export function problems(root: XmlElement): string[] {
   const codes: string[] = [];
-  for (const name of [
-    "TripProblemType",
-    "LocationProblemType",
-    "OJPGenericProblemType",
-    "ErrorText",
-  ]) {
+  for (const name of ["TripProblemType", "LocationProblemType", "OJPGenericProblemType"]) {
     for (const element of descendants(root, name)) {
       const code = element.text.trim();
       if (code !== "") codes.push(code);
     }
+  }
+  for (const element of descendants(root, "ErrorText")) {
+    const text = element.text.trim();
+    if (/^[A-Z][A-Z0-9_]+$/.test(text)) codes.push(text);
   }
   return codes;
 }

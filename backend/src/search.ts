@@ -9,13 +9,16 @@ import { COMPANION_KINDS, isWatchKind } from "./devices";
 import { error, json, readObject, stringField } from "./http";
 import {
   NO_MATCH_PROBLEMS,
+  NOTE_PROBLEMS,
   type OjpCall,
   OjpError,
   postOjp,
   problems,
+  REQUEST_PROBLEMS,
   statusFalse,
   stopRequest,
   tripRequest,
+  UNKNOWN_PLACE_PROBLEMS,
 } from "./ojp";
 import { base64url } from "./secrets";
 import type { Leg } from "./timeline";
@@ -54,16 +57,18 @@ function upstreamFailure(thrown: unknown): Response {
 }
 
 /**
- * Refuses an answer with no results that reports a problem other than "nothing matched", or a
- * false status without saying that nothing matched: OJP failed, which is not finding nothing.
+ * For an answer with no results: an empty list when OJP says nothing matched; otherwise a
+ * failure when it reports a problem that is not a note, or a false status. OJP failing is not
+ * the same as finding nothing.
  */
 function failedEmpty(root: XmlElement): void {
   const codes = problems(root);
-  const failures = codes.filter((code) => !NO_MATCH_PROBLEMS.has(code));
+  if (codes.some((code) => NO_MATCH_PROBLEMS.has(code))) return;
+  const failures = codes.filter((code) => !NOTE_PROBLEMS.has(code));
   if (failures.length > 0) {
     throw new OjpError("unavailable", `OJP answered no results with ${failures.join(", ")}`);
   }
-  if (codes.length === 0 && statusFalse(root)) {
+  if (statusFalse(root)) {
     throw new OjpError("unavailable", "OJP answered no results with a false status");
   }
 }
@@ -178,9 +183,11 @@ export async function searchTrips(request: Request, env: Env): Promise<Response>
     trips = delivery.trips;
     if (trips.length === 0) {
       const codes = problems(root);
-      if (codes.includes("TRIP_ORIGINUNKNOWN") || codes.includes("TRIP_DESTINATIONUNKNOWN")) {
+      if (codes.some((code) => UNKNOWN_PLACE_PROBLEMS.has(code))) {
         return error(404, "no such stop");
       }
+      const wrong = codes.find((code) => REQUEST_PROBLEMS.has(code));
+      if (wrong !== undefined) return error(400, `open data refused the search: ${wrong}`);
       if (delivery.skipped.length > 0) {
         throw new OjpError("unavailable", "no trip the timeline can carry");
       }

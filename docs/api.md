@@ -15,7 +15,7 @@ The backend's HTTP interface, which the watch app and the companions call. Every
 | Status | Meaning |
 |:--|:--|
 | 200, 201, 204 | Done; 201 when something was created, 204 with no body |
-| 400 | The request is malformed: a field missing or of the wrong form |
+| 400 | The request is malformed: a field missing or of the wrong form; or open data refused a search as asked |
 | 401 | No valid token |
 | 403 | The token is valid but this device may not do this |
 | 404 | No such thing, or not any more: unknown, expired, used or revoked |
@@ -188,7 +188,7 @@ Stops whose name matches what the user typed, best match first, at most about te
 }
 ```
 
-`ref` is OJP's reference of the stop place, opaque to the companion, which passes it back as `from` or `to`; `name` is the name to show; `lat` and `lon`, 5 decimals, may be missing. Only stop places are listed, and only results OJP marks complete (an incomplete one would need refining before a trip could use it). No match is an empty list; `502` when OJP reports a failure.
+`ref` is OJP's reference of the stop place, opaque to the companion, which passes it back as `from` or `to`; `name` is the name to show; `lat` and `lon`, 5 decimals, may be missing. Only stop places are listed, and only results OJP marks complete (an incomplete one would need refining before a trip could use it). No match is an empty list; `502` when OJP reports a failure (a problem that is not a note, or a false status) with no results.
 
 ### `POST /api/trips/search`
 
@@ -218,7 +218,7 @@ Connections between two stops, leaving at a time or arriving by one.
 
 - **`legs`** are the trip timeline's legs exactly ([`trip-timeline.md`](trip-timeline.md), `contract/timeline.schema.json`), so a companion shows a connection with the code that shows a trip. Their times are the timeline's, Unix seconds in `[planned, expected]` pairs, not ISO 8601. Walks and margins are timed at OJP's walking pace until the user's pace is stored; `heldPct` is absent, as a search has no history.
 - **`ref`** names the connection for the step that makes it a trip (#22): opaque, not a secret, and not trusted, since a forged one can only name another connection.
-- No connection is an empty list; `404` when OJP does not know `from` or `to`. A connection OJP writes in a shape the timeline cannot carry is left out, and the others are kept; when none is left, or OJP reports a problem other than finding nothing (a problem code, or a false status with none), `502`.
+- No connection is an empty list: OJP said it found none, or sent no trips with only notes beside them (`TRIP_REALTIMEINCOMPLETE` and the like). `404` when OJP does not know `from` or `to`; `400` when it refuses the request itself: `at` outside the timetable it holds (it often holds less than the year allowed here, as the timetable changes each December), or `from` and `to` the same place under two references. A connection OJP writes in a shape the timeline cannot carry is left out, and the others are kept; when none is left, or OJP reports any other problem or a false status, `502`.
 
 How an OJP answer becomes the timeline, which the contract's fixtures pin down:
 
