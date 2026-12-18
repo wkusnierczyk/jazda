@@ -96,7 +96,7 @@ Every field is required unless marked optional. A reader ignores a field it does
 
 **Live data is per leg.** `realtime` belongs to each ride, never to the timeline: one trip can mix a train with live data and a bus without.
 
-**Split by leg.** Every value a leg needs is copied into it, never pointed to: no leg or stop refers to another by index, and a transfer repeats the stop, platforms and margin it takes from the rides around it. The only values shared are the four header fields. So the watch can store the trip in small values, a leg or a run of stops each, and rebuild it from them (#1 designs that storage).
+**Split by leg.** Every value a leg needs is copied into it, never pointed to: no leg or stop refers to another by index, and a transfer repeats the stop, platforms and margin it takes from the rides around it. The only values shared are the four header fields. So the watch can store the trip in small values, a leg or a run of stops each, and rebuild it from them: [`architecture.md`](architecture.md), *On the watch: small values*, has the keys, how a new `rev` is written and switched to whole, and when the watch reads them.
 
 ## Versions
 
@@ -110,9 +110,10 @@ Version 1 is the whole timeline, sent on every fetch. Whether later fetches send
 
 **To be decided**, from the measurements of #11. What is known so far:
 
-- `makeWebRequest` parses the whole response into the requesting process's memory. Past the limit it answers `NETWORK_RESPONSE_TOO_LARGE` (-402) or `NETWORK_RESPONSE_OUT_OF_MEMORY` (-403, API level 3.0.0); a crash is also possible, as with a large `Storage.setValue()` (#1).
+- `makeWebRequest` parses the whole response into the requesting process's memory. Past the limit it answers `NETWORK_RESPONSE_TOO_LARGE` (-402) or `NETWORK_RESPONSE_OUT_OF_MEMORY` (-403, API level 3.0.0); a crash is also possible, as with a large `Storage.setValue()` ([`architecture.md`](architecture.md), *On the watch: small values*).
 - The tightest process is the watch face's background service, 64 KB on the products of 0.1.0: a JSON answer of a few KB left 38 KB of it free, eight small records parsed left 51 KB. The watch app has far more room: 768 KB in the definition of the epix 2 Pro 47 mm, 763 KB measured.
 - The fixtures are under 1 KB each, minified (`check-contract` prints each one's size): two rides of three stops and a transfer take under 900 bytes, and a stop with coordinates about 100.
+- The stored copy does not grow with the response: the watch stores a timeline in values of a few hundred bytes, at most 32 of them, about 50 stops of the fixtures' kind; a timeline that needs more is not stored. The budget keeps under that, or changes the cap with it.
 
 What decides it: the largest timeline the face's background service and the watch app parse on the epix 2 Pro and the fenix 7X, with the free memory left after parsing, less a margin. From it follow the budget written here and checked by `check-contract`, whether the face's fetch leaves out what only the watch app uses (the coordinates), and whether deltas (#37) are needed.
 

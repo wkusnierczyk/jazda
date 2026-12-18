@@ -28,7 +28,7 @@ Solid lines are the paths the product depends on. The dashed link is a speed-up:
 | Tier | Owns | Keeps | Never does |
 | --- | --- | --- | --- |
 | Watch face | The one-line glance: next action, its time, delay, progress bar | The active trip's compact timeline | GPS tracking; talking to the companion |
-| Watch app | All trip detail: stops, transfer, platform, sector, ticket; GPS progress; settings a wrist can handle | Active and next trip, pairing token, ticket images | Planning a trip from scratch |
+| Watch app | All trip detail: stops, transfer, platform, sector, ticket; GPS progress; settings a wrist can handle | Active trip (the next one too, later), pairing token, ticket QR payloads | Planning a trip from scratch |
 | Companions | Planning, saved and recurring trips, pace, tickets, alert preferences, links to maps | Saved trips, ticket files, profile | Being required during the ride |
 | Backend | API key, pairing, trip store, OJP compaction, per-trip monitoring, push | Profiles, trips until arrival plus grace period, push tokens | Holding tickets or location history |
 
@@ -63,11 +63,55 @@ The backend is the source of truth for trips and profiles; every other copy is a
 | Backend | Durable Object per active trip | Timeline, last OJP response hash, alert state | Planned arrival plus a grace period, then deleted | Monitoring stops; watch keeps its cache |
 | Backend | KV | Station names and coordinates, formation cache | Refreshed at each timetable change | Rebuilt from open data |
 | Companion | Local database, encrypted | Saved and recurring trips, ticket QR payloads, settings | Until the user deletes them | Restore trips from the backend; tickets re-imported |
-| Watch app | `Application.Storage` | Active and next trip, pairing token, ticket images | Trip: until arrival; ticket: until its validity ends | Re-fetch on next launch |
-| Watch face | Its own `Application.Storage` (not shared with the app) | Active trip timeline only | Until arrival | Re-fetch on next background run |
+| Watch app | `Application.Storage`, in small values (below) | Active trip (the next one too, later), pairing token, ticket QR payloads | Trip: until arrival; ticket: until its validity ends | Re-fetch on next launch |
+| Watch face | Its own `Application.Storage` (not shared with the app), in small values (below) | Active trip timeline only | Until arrival | Re-fetch on next background run |
 | Watch app | `Properties` (editable in Garmin Connect) | Simple settings: units, alert style, default trip | Persistent | Defaults |
 
 The watch never stores location history. GPS fixes are used for progress and discarded.
+
+### On the watch: small values
+
+`Application.Storage` does not take a large value safely. On an epix Pro (Gen 2) 47 mm with Connect IQ 6.0.4, one `Storage.setValue()` of a 5,000-byte value ended the app with an Out Of Memory error, which no `catch` stops, with about 26 KB free; a 372-byte value was fine. The documented limit of 32 KB a value is not the one that bites. A call costs about 18 ms a `setValue` and 14 ms a `getValue`, whatever the size, so reads and writes are budgeted by count. (Measured with Heartrate Time, [#15 there](https://github.com/wkusnierczyk/garmin-heartrate-time/issues/15); recorded in the owner's garmin-playbook, `reference/storage.md`.)
+
+So every value the watch stores is a few hundred bytes at most, free memory is checked before every write, and a trip switches from one revision to the next whole. The watch app's trip and ticket keys (the pairing token, #24, is one small value besides); the face's own store (#31) has the same trip keys, and `tripRepair`. In 0.1.0 the watch stores only the active trip; a next trip, when the app keeps one, has the same scheme under its own index, `next`.
+
+| Key | Value | Size |
+|:--|:--|:--|
+| `trip` | The index: `v`, `tripId`, `rev` and `fetchedAt` from the timeline; `g`, the generation, raised by one at each switch to new legs and never reset while the app is installed; `n`, how many values generation `g` has (0: no trip, and the header is the ended trip's, below); `m`, how many the other set may still hold | about 80 bytes |
+| `trip.<s>.<i>` | Value `i` (from 0) of set `s`, where the set in use is `g` mod 2: one leg as the contract has it, plus `g` and `leg` (its index in `legs`). A ride's stops are split into runs, one value each, every run repeating the ride's own fields | 55 to 280 bytes for the [fixtures](../contract/fixtures/); about 510 at the most (below) |
+| `tripWrite` | Why a write did not complete: `code`, `g` (the generation it was writing), `rev`, `at`, `free`. Absent after a write that did | under 80 bytes |
+| `tripRepair` | The face's store only (#31): its request to write the trip whole, the `g` of an index it found torn (*Reading*) | a number |
+| `tickets` | The tickets: `[slot, until, label]` each, at most four, a `label` of at most 32 characters (the Android app shortens it) | under 350 bytes |
+| `ticket.<k>` | The QR payload in ticket slot `k` (0 to 3), a `ByteArray` of at most 360 bytes; an SBB ticket's is about 330 ([`ticket-qr.md`](ticket-qr.md)) | up to 360 bytes |
+
+A stored leg is a `Dictionary` with the contract's field names, so the code that parses a fetched timeline reads a stored one too. **A run** takes stops while the value's estimate stays within 400 bytes, and at least one: the estimate is 100 bytes for the ride's own fields and 110 a stop, for the numbers, names and punctuation, plus the UTF-8 bytes of `line`, `dir` and each stop's `n` and `pl` (`String.toUtf8Array()`). That is two stops of the fixtures (about 280 bytes as JSON; three would be about 360, at the edge of the 372 proven), and one stop when names are long. The contract limits names by characters, not bytes: Swiss names are Latin letters, at most two bytes each in UTF-8, so a single stop with every string at its longest is about 510 bytes, rare, a third over what was proven, a tenth of what crashed. A value estimated over 600 bytes, which only longer characters can make, is not stored: the trip is `tooLarge`. **These thresholds are not settled**: the 372 bytes proven were a `ByteArray`, while a stored leg is a `Dictionary` with string keys, arrays and floats, sized here as JSON. How large it is serialised, and how much memory `setValue` needs at its peak to serialise it, are not measured. #26 writes the fixtures' two-stop value and the worst single stop as dictionaries on the watch, near the margin, and the 400 and 600 follow. A trip has at most 32 values, a constant that #11's size budget may change; a timeline that needs more is not stored.
+
+**Free memory.** Before every `setValue`, `System.getSystemStats().freeMemory` must be at least 8,192 bytes, or the write is skipped. It is Heartrate Time's margin, which has held on the watch for 372-byte values: over 13 times the largest value stored here (600 bytes), where the crash showed that a write can need more than five times its value's size (5,000 bytes did not fit in 26 KB), and still within reach of the face's background service, which had 38 KB of its 64 KB free after a JSON response of a few KB. `tripWrite` and `tripRepair` have a margin of their own, 4,096 bytes: `tripWrite` is written when a value could not be, so under the same margin it would never be written. #26 logs the free memory at each write on the watch, and the margins follow what it finds.
+
+**Writing a timeline.** `I` is the stored index, held in memory. With none stored, `I` is `g` 0, `n` 0, `m` 0: that happens only on a new install, whose store is empty, since the index is never deleted. Every write below is checked: one that is skipped for memory, or throws (`StorageFullException`), stops the sequence there, is recorded in `tripWrite` (`lowMemory`, `full`), and leaves `trip` and `I` as they were, but for a bound raised in step 4. The next fetch writes again.
+
+1. A timeline whose `tripId` `I` marks `ended`: write nothing, and stop. The same `tripId` and `rev` as `I`, and no repair asked for: write `trip` with the new `fetchedAt`, then delete any `tripWrite`, since the store now holds the latest revision, and stop. One value, the usual case.
+2. Split the timeline into its values, `n'` of them. More than 32, or a value estimated over 600 bytes: write none of it. If its `tripId` is not `I`'s, first end the stored trip (below), so that the watch shows no trip rather than another one. Then record `tooLarge`.
+3. Record `writing` in `tripWrite`, with `g'` = `I.g` + 1. A write that never ends (the uncatchable Out Of Memory, or the app ended) leaves it behind, and the next start shows it.
+4. `s'` is the set of `g'`, the one not in use. If `n'` is more than `I.m`, write `trip` as it is but with `m` = `n'`, and `I.m` with it, before any value: the bound must cover whatever a failed write leaves.
+5. Write each value to `trip.<s'>.<i>`, tagged `g'`. `trip` is untouched, so readers keep the old revision whole.
+6. Delete `trip.<s'>.<i>` for `i` from `n'` to `I.m` − 1, the tail of an older or a failed write.
+7. Switch: write `trip` with the new header, `g'`, `n'` and `m` = `I.n`, and make it `I`. It is one value, so a reader sees the old trip or the new one, never a mix.
+8. Delete `tripWrite`, and a `tripRepair`.
+
+The old set stays as it is: the next revision overwrites it and step 6 trims it, so deleting it at once would cost a call a value for nothing. **When the trip ends** (arrival plus the grace period, by the watch's clock) or the backend has none, the same sequence runs from step 3 with no values: `n'` 0, a new generation, the tail of its set trimmed, and `trip` switched to `n` 0 with `m` = `I.n`, so the old trip's values stay within the bound until the next write trims them. The index is never deleted, so a generation is never switched to twice; a write retried after a failure writes `I.g` + 1 again, and never goes beyond it, since `I.g` + 2 is the set in use. The header of an `n` 0 index is the ended trip's (`tripId`, `rev`, `fetchedAt`), with `ended` set: step 1 then refreshes nothing, and a timeline with that `tripId` is not written again, so a later `rev` of an ended trip cannot bring it back. A new revision of the transfer fixture (six values) costs about 150 ms of writes; what a `deleteValue` costs is not measured yet (#26).
+
+**Who writes.** One writer for the trip keys of each store. In 0.1.0 the watch app, in its fetch's callback, from the timeline it has just parsed and keeps in memory. From #31, the face's background service writes the face's store, and the face itself writes only its `tripRepair`. The scheme fits the service's 64 KB: it builds one value at a time from the parsed timeline, without a second copy of the trip, checks the margin before each, and a skipped write is retried by the next run five minutes later, while the face shows the previous revision whole with its data age growing.
+
+**Reading.**
+
+- Storage is read at start and, in the face (#31), in `onStorageChanged()`; never in `onUpdate()` or when a page is drawn. The trip is held in memory, and the app does not read back its own writes.
+- At start: `trip` and `tripWrite`, then the `n` values, each of which must carry the index's `g`; values with the same `leg` join their stops. 14 ms a value: the transfer fixture's eight reads about 112 ms, the most a trip can need (34) about 476 ms, once. A `v` the app does not know shows no trip and says the app needs updating.
+- A value missing, or tagged with another `g`, means the writer moved on during the read: the face's service runs beside the face, and `onStorageChanged()` comes as the values are written. Read `trip` again and start over, once. If that fails too, the store is torn: keep the trip already in memory, if any, with its data age (with none, show no trip), and ask for a repair. The app forgets `I`'s `tripId` and `rev`, so that its next fetch skips step 1; the face writes `tripRepair` with the torn index's `g`, and the service skips step 1 while `tripRepair` names the index's `g` (an older one it deletes). The reader never deletes the index: a revision written meanwhile stays usable.
+- The face gets `onStorageChanged()` after the service writes, perhaps once a value: the playbook counted 16 calls for 16 runs, which does not tell the two apart, and #31 checks. Each call reads `trip` and `tripWrite` (28 ms), and the values only when `g` differs from the one in memory (`n` 0: the trip has ended); a run that only refreshes `fetchedAt` costs one call.
+- `tripWrite` is shown, beside the data age, until a write completes: what failed and when. A `writing` whose `g` is the index's is stale (the switch happened, step 8 did not) and is ignored; a `writing` is shown only when found at start, since in `onStorageChanged()` it is a write under way.
+
+**Tickets** use four slots, so that whatever an interrupted write leaves is bounded and reused. A new ticket goes into a slot no entry of `tickets` names: its payload first, the list last. An expired ticket leaves the list first, then its payload is deleted. A payload an interruption leaves sits in a free slot, and the next ticket there overwrites it. A fifth ticket, with all four slots taken, is refused, and the Android app says so.
 
 ## Compute placement
 
@@ -85,7 +129,7 @@ Heavy and network-bound work runs in the backend; anything that must change ever
 | Leave-in countdown | Watch | Distance to the station from the last GPS fix, divided by pace |
 | Map, route preview, deep links to maps apps | Companions | Screen size and phone APIs |
 
-The watch face does no GPS and no network work in its foreground; its `onUpdate` only reads the cached timeline and the clock.
+The watch face does no GPS and no network work in its foreground; its `onUpdate` only reads the timeline held in memory and the clock, never storage (*On the watch: small values*, above).
 
 ## Reliability and graceful degradation
 
@@ -113,7 +157,7 @@ The only secret the system holds is the open data API key, and it never leaves t
 - **Transport**: HTTPS only. Every request carries its token in the `Authorization` header, never in the URL, because URLs end up in logs.
 - **Abuse limits**: per-token rate limits in the Worker protect the API key's quota; pairing is limited per client address and, for wrong codes, globally ([`api.md`](api.md), *Rate limits*).
 - **Data minimisation**: trips are deleted after arrival plus a grace period; no location history is stored anywhere; logs hold no coordinates.
-- **Tickets**: never sent to the backend. The Android app extracts the QR payload from the ticket PDF and sends it to the watch over the Mobile SDK link.
+- **Tickets**: never sent to the backend. The Android app extracts the QR payload from the ticket PDF and sends it to the watch over the Mobile SDK link; the watch stores the payload, never an image, and draws the code itself ([`ticket-qr.md`](ticket-qr.md)).
 - **Swiss law**: travel patterns are personal data under the Swiss Federal Act on Data Protection (FADP), so a hosted public version needs a privacy notice stating what is kept and for how long.
 
 ## Sources
@@ -123,4 +167,6 @@ The only secret the system holds is the open data API key, and it never leaves t
 - [Toybox.Complications API reference](https://developer.garmin.com/connect-iq/api-docs/Toybox/Complications.html)
 - [Connect IQ SDK 8.1.0 announcement](https://forums.garmin.com/developer/connect-iq/b/news-announcements/posts/connect-iq-sdk-8-1-0-now-available)
 - [Garmin forum: background phone messages on real devices](https://forums.garmin.com/developer/connect-iq/f/discussion/433940/does-background-registerforphoneappmessageevent-actually-wake-a-watch-app-on-real-devices-fr265-ciq-5-2)
+- [Toybox.Application.Storage API reference](https://developer.garmin.com/connect-iq/api-docs/Toybox/Application/Storage.html)
+- [Heartrate Time #15](https://github.com/wkusnierczyk/garmin-heartrate-time/issues/15), where the limits of *On the watch: small values* were measured on an epix Pro (Gen 2) 47 mm; recorded in the owner's garmin-playbook (`reference/storage.md`, `reference/performance.md`)
 - [Garmin forum: watch face communication only from background](https://forums.garmin.com/developer/connect-iq/f/discussion/6150/check-for-companionapp-from-watchface)
