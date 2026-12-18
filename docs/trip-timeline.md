@@ -60,7 +60,7 @@ Every field is required unless marked optional. A reader ignores a field it does
 | Field | Type | Meaning |
 |:--|:--|:--|
 | `to` | string | Where the walk ends: a stop, or the destination after the last one |
-| `min` | integer | Its length in whole minutes, at the user's pace |
+| `min` | integer | Its length in whole minutes, at the user's pace, rounded up: a countdown from it errs towards leaving early |
 
 **A ride** (`"kind": "ride"`): one vehicle, from boarding to alighting
 

@@ -93,6 +93,8 @@ describe("POST /api/trips/search", () => {
     const trip = at(xml, "OJPRequest", "ServiceRequest", "OJPTripRequest");
     expect(textAt(xml, "OJPRequest", "ServiceRequest", "RequestorRef")).toBe("jazda_prod");
     expect(textAt(trip, "Origin", "PlaceRef", "StopPlaceRef")).toBe("sample:1101");
+    // The XSD requires a name beside the reference.
+    expect(textAt(trip, "Origin", "PlaceRef", "Name", "Text")).toBe("sample:1101");
     expect(textAt(trip, "Origin", "DepArrTime")).toBe("2026-03-12T06:40:00.000Z");
     expect(textAt(trip, "Destination", "PlaceRef", "StopPlaceRef")).toBe("sample:1105");
     expect(textAt(trip, "Destination", "DepArrTime")).toBeUndefined();
@@ -182,6 +184,29 @@ describe("POST /api/trips/search", () => {
     const response = await searchAs(companion.token, tripQuery);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ connections: [] });
+  });
+
+  it("answers 502 when OJP reports a failure and no trips", async () => {
+    const { companion } = await pairNewUser();
+    ojpAnswers(
+      xmlAnswer(
+        `<OJP xmlns="http://www.vdv.de/ojp" xmlns:siri="http://www.siri.org.uk/siri"><OJPResponse><siri:ServiceDelivery>
+         <OJPTripDelivery><siri:ResponseTimestamp>2026-03-12T06:31:00Z</siri:ResponseTimestamp>
+         <siri:Status>false</siri:Status>
+         <ErrorCondition><OJPGenericProblemType>OJPGENERIC_OTHER</OJPGenericProblemType></ErrorCondition>
+         </OJPTripDelivery></siri:ServiceDelivery></OJPResponse></OJP>`,
+      ),
+    );
+    expect((await searchAs(companion.token, tripQuery)).status).toBe(502);
+  });
+
+  it("answers 502 when no trip OJP sent can be carried", async () => {
+    const { companion } = await pairNewUser();
+    const xml = recordedXml
+      .get("transfer")
+      ?.replace(/<TransferType>walk<\/TransferType>/g, "<TransferType>taxi</TransferType>");
+    ojpAnswers(xmlAnswer(xml));
+    expect((await searchAs(companion.token, tripQuery)).status).toBe(502);
   });
 
   it("answers 404 when OJP does not know a stop", async () => {
@@ -323,6 +348,23 @@ describe("POST /api/stops/search", () => {
     ojpAnswers(xmlAnswer(stopsXml));
     expect((await call("/api/stops/search", { token: companion.token, body })).status).toBe(400);
     expect(sent).toHaveLength(0);
+  });
+
+  it("answers no stops when none match, 502 when OJP failed", async () => {
+    const { companion } = await pairNewUser();
+    const empty = (problem: string): string =>
+      `<OJP xmlns="http://www.vdv.de/ojp" xmlns:siri="http://www.siri.org.uk/siri"><OJPResponse><siri:ServiceDelivery>
+       <OJPLocationInformationDelivery><siri:ResponseTimestamp>2026-03-12T06:31:00Z</siri:ResponseTimestamp>
+       <ErrorCondition>${problem}</ErrorCondition>
+       </OJPLocationInformationDelivery></siri:ServiceDelivery></OJPResponse></OJP>`;
+    let answer = empty("<LocationProblemType>LOCATION_NORESULTS</LocationProblemType>");
+    ojpAnswers(() => new Response(answer));
+    const none = await call("/api/stops/search", { token: companion.token, body: { query: "Xyz" } });
+    expect(none.status).toBe(200);
+    expect(await none.json()).toEqual({ stops: [] });
+    answer = empty("<OJPGenericProblemType>OJPGENERIC_OTHER</OJPGenericProblemType>");
+    const failed = await call("/api/stops/search", { token: companion.token, body: { query: "Xyz" } });
+    expect(failed.status).toBe(502);
   });
 
   it("refuses a watch", async () => {

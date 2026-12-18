@@ -20,10 +20,13 @@ import { at, child, children, textAt, type XmlElement } from "./xml";
 /** OJP's answer did not have the shape this reader needs. */
 export class OjpFormatError extends Error {}
 
-/** A time at a stop: timetabled, and estimated when the operator sent live data. */
+/**
+ * A time at a stop: timetabled, and live when the operator sent live data: the recorded time
+ * once the vehicle has passed, else the estimated one.
+ */
 interface ServiceTime {
   planned: number;
-  estimated: number | undefined;
+  live: number | undefined;
 }
 
 /** A vehicle's call at a stop, as OJP gives it in `LegBoard`, `LegIntermediate`, `LegAlight`. */
@@ -91,14 +94,17 @@ export function unixSeconds(text: string): number {
 
 const durationPattern = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/;
 
-/** An `xs:duration` of days, hours, minutes and seconds, in seconds. */
+/**
+ * An `xs:duration` of days, hours, minutes and seconds, in seconds, fraction kept: what is made
+ * of it is rounded once, at the end, towards the safe side.
+ */
 export function durationSeconds(text: string): number {
   const match = durationPattern.exec(text.trim());
   if (!match || text.trim() === "P" || text.trim().endsWith("T")) {
     throw new OjpFormatError(`not a duration: ${text}`);
   }
   const [, d = "0", h = "0", m = "0", s = "0"] = match;
-  return Number(d) * 86400 + Number(h) * 3600 + Number(m) * 60 + Math.floor(Number(s));
+  return Number(d) * 86400 + Number(h) * 3600 + Number(m) * 60 + Number(s);
 }
 
 /** The text of an OJP `InternationalText` (the first `Text`). */
@@ -106,18 +112,20 @@ function international(element: XmlElement | undefined, ...path: string[]): stri
   return textAt(element, ...path, "Text");
 }
 
+/** An `xs:boolean` that is true: `true` or `1`. */
 function isTrue(element: XmlElement | undefined, name: string): boolean {
-  return textAt(element, name) === "true";
+  const value = textAt(element, name);
+  return value === "true" || value === "1";
 }
 
 function serviceTime(element: XmlElement | undefined): ServiceTime | undefined {
   if (!element) return undefined;
   const planned = textAt(element, "TimetabledTime");
   if (planned === undefined) throw new OjpFormatError("a service time without TimetabledTime");
-  const estimated = textAt(element, "EstimatedTime");
+  const live = textAt(element, "RecordedAtTime") ?? textAt(element, "EstimatedTime");
   return {
     planned: unixSeconds(planned),
-    estimated: estimated === undefined ? undefined : unixSeconds(estimated),
+    live: live === undefined ? undefined : unixSeconds(live),
   };
 }
 
@@ -208,7 +216,30 @@ function readRide(
   };
 }
 
+/**
+ * The ways of changing or reaching a stop that are on foot, as OJP's `TransferType` names them;
+ * any other (`taxi`, `shuttle`, `parkAndRide`, ...) is not a walk, and the timeline has no leg
+ * for it.
+ */
+const FOOT_TRANSFERS = new Set([
+  "walk",
+  "remainInVehicle",
+  "changeWithinVehicle",
+  "protectedConnection",
+  "guaranteedConnection",
+]);
+
 function readWalk(leg: XmlElement, walk: XmlElement): OjpWalk {
+  if (walk.name === "ContinuousLeg") {
+    const mode = textAt(walk, "Service", "PersonalMode");
+    if (mode !== "foot") throw new OjpFormatError(`a ContinuousLeg by ${mode ?? "another mode"}`);
+  } else {
+    // Several types mean any of them will do; one on foot is enough.
+    const types = children(walk, "TransferType").map((type) => type.text.trim());
+    if (types.length > 0 && !types.some((type) => FOOT_TRANSFERS.has(type))) {
+      throw new OjpFormatError(`a TransferLeg by ${types.join(" or ")}`);
+    }
+  }
   const duration =
     textAt(walk, "WalkDuration") ?? textAt(walk, "Duration") ?? textAt(leg, "Duration");
   if (duration === undefined) throw new OjpFormatError(`a ${walk.name} without Duration`);
@@ -285,13 +316,24 @@ function compactRide(ride: OjpRide): Ride {
   const realtime =
     ride.cancelled ||
     ride.calls.some(
-      (call) =>
-        call.notServiced || call.arr?.estimated !== undefined || call.dep?.estimated !== undefined,
+      (call) => call.notServiced || call.arr?.live !== undefined || call.dep?.live !== undefined,
     );
-  const pair = (time: ServiceTime): Pair => [
-    time.planned,
-    realtime ? (time.estimated ?? time.planned) : time.planned,
-  ];
+  // A time OJP gives no live value for keeps the last delay known before it on this ride, and
+  // no expected time comes before the one before it: the contract's expected times never go
+  // backwards within a ride.
+  let delay = 0;
+  let lastExpected = -Infinity;
+  const pair = (time: ServiceTime): Pair => {
+    if (!realtime) return [time.planned, time.planned];
+    let expected = time.planned + delay;
+    if (time.live !== undefined) {
+      expected = time.live;
+      delay = time.live - time.planned;
+    }
+    expected = Math.max(expected, lastExpected);
+    lastExpected = expected;
+    return [time.planned, expected];
+  };
   const stops = ride.calls.map((call, i): Stop => {
     const stop: Stop = { n: truncate(call.name, NAME_MAX) };
     const pl = platform(call.quay);
@@ -369,7 +411,33 @@ export function compactLegs(trip: OjpTrip, options: CompactOptions = {}): Leg[] 
   }
   if (!previous) throw new OjpFormatError("a trip without a ride");
   flushWalk();
+  checkPlannedTimes(legs);
   return legs;
+}
+
+/** The contract's first and last time (contract/timeline.schema.json, `time`). */
+const TIME_MIN = 1577836800;
+const TIME_MAX = 2147483647;
+
+/**
+ * Refuses what the contract would: a time outside its range, or planned times going backwards
+ * along the trip. Expected times are kept in order within each ride by `compactRide`.
+ */
+function checkPlannedTimes(legs: Leg[]): void {
+  let last = -Infinity;
+  for (const leg of legs) {
+    if (leg.kind !== "ride") continue;
+    for (const stop of leg.stops) {
+      for (const pair of [stop.arr, stop.dep]) {
+        if (!pair) continue;
+        if (pair.some((time) => time < TIME_MIN || time > TIME_MAX)) {
+          throw new OjpFormatError(`a time at ${stop.n} outside the contract's range`);
+        }
+        if (pair[0] < last) throw new OjpFormatError(`planned times go backwards at ${stop.n}`);
+        last = pair[0];
+      }
+    }
+  }
 }
 
 function transfer(
@@ -383,13 +451,16 @@ function transfer(
   const departure = after.stops[0];
   if (!arrival?.arr || !departure?.dep) throw new OjpFormatError("a transfer without its times");
   const spare = Math.floor((departure.dep[1] - arrival.arr[1] - walkSeconds) / 60);
+  if (spare < -MARGIN_LIMIT_MIN) {
+    throw new OjpFormatError(`a transfer at ${arrival.n} missed by more than a day`);
+  }
   // Keys in the contract's order: at, fromPl, toPl, marginMin, heldPct.
   const leg: Transfer = {
     kind: "transfer",
     at: arrival.n,
     ...(arrival.pl === undefined ? {} : { fromPl: arrival.pl }),
     ...(departure.pl === undefined ? {} : { toPl: departure.pl }),
-    marginMin: Math.max(-MARGIN_LIMIT_MIN, Math.min(MARGIN_LIMIT_MIN, spare)),
+    marginMin: Math.min(MARGIN_LIMIT_MIN, spare),
   };
   const held = options.heldPct?.(index, leg);
   if (held !== undefined) leg.heldPct = Math.max(0, Math.min(100, Math.round(held)));

@@ -178,6 +178,10 @@
                 <LegTrack>
                   <TrackSection>
                     <TrackSectionStart>
+                      <GeoPosition>
+                        <siri:Longitude>8.61744</siri:Longitude>
+                        <siri:Latitude>47.31602</siri:Latitude>
+                      </GeoPosition>
                       <Name>
                         <Text xml:lang="de">Sample track start</Text>
                       </Name>
@@ -412,6 +416,10 @@
                 <LegTrack>
                   <TrackSection>
                     <TrackSectionStart>
+                      <GeoPosition>
+                        <siri:Longitude>8.61744</siri:Longitude>
+                        <siri:Latitude>47.31602</siri:Latitude>
+                      </GeoPosition>
                       <Name>
                         <Text xml:lang="de">Sample track start</Text>
                       </Name>

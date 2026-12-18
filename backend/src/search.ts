@@ -7,7 +7,15 @@ import {
 } from "./config";
 import { COMPANION_KINDS, isWatchKind } from "./devices";
 import { error, json, readObject, stringField } from "./http";
-import { type OjpCall, OjpError, postOjp, problems, stopRequest, tripRequest } from "./ojp";
+import {
+  NO_MATCH_PROBLEMS,
+  type OjpCall,
+  OjpError,
+  postOjp,
+  problems,
+  stopRequest,
+  tripRequest,
+} from "./ojp";
 import { base64url } from "./secrets";
 import type { Leg } from "./timeline";
 import { readStops, stopRefPattern } from "./stops";
@@ -43,6 +51,17 @@ function upstreamFailure(thrown: unknown): Response {
   throw thrown;
 }
 
+/**
+ * Refuses an answer with no results that reports a problem other than "nothing matched": OJP
+ * failed, which is not the same as finding nothing.
+ */
+function failedEmpty(codes: string[]): void {
+  const failures = codes.filter((code) => !NO_MATCH_PROBLEMS.has(code));
+  if (failures.length > 0) {
+    throw new OjpError("unavailable", `OJP answered no results with ${failures.join(", ")}`);
+  }
+}
+
 /** Only a companion searches: the watch app never plans a trip (docs/architecture.md). */
 function companionOnly(kind: string): Response | null {
   return isWatchKind(kind) ? error(403, "only a companion searches") : null;
@@ -67,7 +86,9 @@ export async function searchStops(request: Request, env: Env): Promise<Response>
   if (!call) return notConfigured();
   try {
     const root = await postOjp(call, stopRequest(call, query));
-    return json({ stops: readStops(root) });
+    const stops = readStops(root);
+    if (stops.length === 0) failedEmpty(problems(root));
+    return json({ stops });
   } catch (thrown) {
     return upstreamFailure(thrown);
   }
@@ -154,6 +175,10 @@ export async function searchTrips(request: Request, env: Env): Promise<Response>
       if (codes.includes("TRIP_ORIGINUNKNOWN") || codes.includes("TRIP_DESTINATIONUNKNOWN")) {
         return error(404, "no such stop");
       }
+      if (delivery.skipped.length > 0) {
+        throw new OjpError("unavailable", "no trip the timeline can carry");
+      }
+      failedEmpty(codes);
     }
   } catch (thrown) {
     return upstreamFailure(thrown);
@@ -168,6 +193,9 @@ export async function searchTrips(request: Request, env: Env): Promise<Response>
       if (!(thrown instanceof OjpFormatError)) throw thrown;
       console.warn("OJP trip skipped:", thrown.message);
     }
+  }
+  if (connections.length === 0 && trips.length > 0) {
+    return upstreamFailure(new OjpError("unavailable", "no trip the timeline can carry"));
   }
   return json({ connections });
 }

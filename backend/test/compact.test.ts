@@ -125,13 +125,119 @@ describe("compaction", () => {
     expect(delivery.skipped).toEqual(["a service time without TimetabledTime"]);
   });
 
+  it("carries the last delay to a time with no live value, and keeps expected times in order", () => {
+    // Lindmatt loses its estimates: they keep the 2 minutes known at Seewil.
+    const carried = legsOf("direct", (xml) =>
+      xml
+        .replace("<EstimatedTime>2026-03-12T06:21:00Z</EstimatedTime>", "")
+        .replace("<EstimatedTime>2026-03-12T06:22:00Z</EstimatedTime>", ""),
+    );
+    expect(carried).toEqual((fixtures.get("direct.json") as { legs: unknown }).legs);
+    // Talmatt's estimate comes before Lindmatt's departure: it is held at that departure.
+    const held = rides(
+      legsOf("direct", (xml) =>
+        xml.replace(
+          "<EstimatedTime>2026-03-12T06:29:00Z</EstimatedTime>",
+          "<EstimatedTime>2026-03-12T06:20:00Z</EstimatedTime>",
+        ),
+      ),
+    )[0];
+    expect(held?.stops[2]?.arr).toEqual([1773296820, 1773296520]);
+  });
+
+  it("prefers a recorded time to an estimate, and counts it as live data", () => {
+    const recordedFirst = rides(
+      legsOf("transfer", (xml) =>
+        xml.replace(
+          "<EstimatedTime>2026-03-12T06:44:00Z</EstimatedTime>",
+          "<RecordedAtTime>2026-03-12T06:45:00Z</RecordedAtTime>\n<EstimatedTime>2026-03-12T06:44:00Z</EstimatedTime>",
+        ),
+      ),
+    )[0];
+    expect(recordedFirst?.stops[0]?.dep).toEqual([1773297720, 1773297900]);
+    const bus = rides(
+      legsOf("no-live-data", (xml) =>
+        xml.replace(
+          "<TimetabledTime>2026-03-12T16:41:00Z</TimetabledTime>",
+          "<TimetabledTime>2026-03-12T16:41:00Z</TimetabledTime>\n<RecordedAtTime>2026-03-12T16:42:00Z</RecordedAtTime>",
+        ),
+      ),
+    )[1];
+    expect(bus?.realtime).toBe(true);
+    expect(bus?.stops[0]?.dep).toEqual([1773333660, 1773333720]);
+    // The delay carries on to the stops after it.
+    expect(bus?.stops[2]?.arr).toEqual([1773334920, 1773334980]);
+  });
+
+  it("reads 1 as true", () => {
+    const bus = rides(
+      legsOf("no-live-data", (xml) =>
+        xml.replace(
+          "<siri:OperatorRef>sample:op4</siri:OperatorRef>",
+          "<siri:OperatorRef>sample:op4</siri:OperatorRef>\n<Cancelled>1</Cancelled>",
+        ),
+      ),
+    )[1];
+    expect(bus?.cancelled).toBe(true);
+  });
+
+  it("rounds walks up and margins down only at the end", () => {
+    const legs = legsOf("transfer", (xml) =>
+      xml.replace(/<Duration>PT9M<\/Duration>/g, "<Duration>PT540.5S</Duration>").replace(
+        /<Duration>PT2M<\/Duration>/g,
+        "<Duration>PT120.9S</Duration>",
+      ),
+    );
+    expect(legs[0]).toEqual({ kind: "walk", to: "Lindenau", min: 10 });
+    expect(transfers(legs)[0]?.marginMin).toBe(5);
+  });
+
+  it.each([
+    [
+      "a bicycle leg",
+      (xml: string) => xml.replace("<PersonalMode>foot</PersonalMode>", "<PersonalMode>bicycle</PersonalMode>"),
+      "a ContinuousLeg by bicycle",
+    ],
+    [
+      "a taxi transfer",
+      (xml: string) => xml.replace("<TransferType>walk</TransferType>", "<TransferType>taxi</TransferType>"),
+      "a TransferLeg by taxi",
+    ],
+  ])("leaves out a trip with %s: the timeline has no leg for it", (_what, edit, reason) => {
+    const delivery = readTripDelivery(readXml(edit(recorded("transfer").xml)));
+    expect(delivery.trips.map((trip) => trip.id)).toEqual(["ID-SAMPLE-TRANSFER-2"]);
+    expect(delivery.skipped).toEqual([reason]);
+  });
+
+  it("refuses a transfer missed by more than a day, which no margin can say", () => {
+    expect(() =>
+      legsOf("transfer", (xml) =>
+        xml.replace(
+          "<EstimatedTime>2026-03-12T07:50:00Z</EstimatedTime>",
+          "<EstimatedTime>2026-03-14T07:50:00Z</EstimatedTime>",
+        ),
+      ),
+    ).toThrow(OjpFormatError);
+  });
+
+  it("refuses planned times that go backwards", () => {
+    expect(() =>
+      legsOf("transfer", (xml) =>
+        xml.replace(
+          "<TimetabledTime>2026-03-12T07:58:00Z</TimetabledTime>",
+          "<TimetabledTime>2026-03-12T07:40:00Z</TimetabledTime>",
+        ),
+      ),
+    ).toThrow(OjpFormatError);
+  });
+
   it("reads OJP's times and durations", () => {
     expect(unixSeconds("2026-03-12T07:31:00.5179544+01:00")).toBe(1773297060);
     expect(unixSeconds("2026-03-12T06:31:00Z")).toBe(1773297060);
     expect(unixSeconds("2026-03-12T01:01:00-05:30")).toBe(1773297060);
     expect(() => unixSeconds("2026-03-12T06:31:00")).toThrow(OjpFormatError);
     expect(durationSeconds("PT9M")).toBe(540);
-    expect(durationSeconds("PT1H2M3.9S")).toBe(3723);
+    expect(durationSeconds("PT1H2M3.9S")).toBeCloseTo(3723.9);
     expect(durationSeconds("P1DT1S")).toBe(86401);
     expect(() => durationSeconds("PT")).toThrow(OjpFormatError);
     expect(() => durationSeconds("9 minutes")).toThrow(OjpFormatError);

@@ -93,10 +93,15 @@ export interface TripQuery {
  */
 export function tripRequest(call: OjpCall, query: TripQuery): string {
   const time = `<DepArrTime>${escapeXml(query.at.toISOString())}</DepArrTime>`;
+  // The XSD requires a `Name` beside the reference; the router reads the reference only
+  // (cookbook, *TripRequest v2.0*), so the reference stands in for it.
   const place = (ref: string, timed: boolean): string =>
-    `  <PlaceRef>
-    <StopPlaceRef>${escapeXml(ref)}</StopPlaceRef>
-  </PlaceRef>${timed ? `\n  ${time}` : ""}`;
+    `    <PlaceRef>
+      <StopPlaceRef>${escapeXml(ref)}</StopPlaceRef>
+      <Name>
+        <Text>${escapeXml(ref)}</Text>
+      </Name>
+    </PlaceRef>${timed ? `\n    ${time}` : ""}`;
   return envelope(
     call,
     `<OJPTripRequest>
@@ -173,6 +178,15 @@ export async function postOjp(call: OjpCall, body: string): Promise<XmlElement> 
   if (root.name !== "OJP") throw new OjpError("unavailable", "OJP answer has no OJP root");
   return root;
 }
+
+/**
+ * The problem codes that mean "nothing matched", not "something failed": an answer with no
+ * results and only these is an empty list; with any other, OJP failed.
+ */
+export const NO_MATCH_PROBLEMS: ReadonlySet<string> = new Set([
+  "TRIP_NOTRIPFOUND",
+  "LOCATION_NORESULTS",
+]);
 
 /** The problem codes an OJP delivery reports (`TRIP_NOTRIPFOUND`, ...), in document order. */
 export function problems(root: XmlElement): string[] {
