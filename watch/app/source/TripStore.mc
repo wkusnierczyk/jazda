@@ -37,8 +37,6 @@ class TripStore {
     // TripValues.MOST values, so that switch bounds the set it leaves at that.
     private var _unknown as Boolean = false;
 
-    // The largest generation an index read may have, so that raising it never overflows a Number.
-    const G_MOST = 0x3fffffff;
 
     function initialize(shelf as Shelf) {
         self.shelf = shelf;
@@ -110,10 +108,11 @@ class TripStore {
         // 2.
         var parts = TripValues.plan(t);
         if (parts == null) {
-            if (!mine) {
-                end(now, null, true);
+            // An end that cannot be written keeps its reason; the next answer tries it all again.
+            if (!mine && end(now, null, true) == NOT_STORED) {
+                return NOT_STORED;
             }
-            record("tooLarge", count("g") + 1, rev, now);
+            record("tooLarge", next(count("g")), rev, now);
             return NOT_STORED;
         }
         var s = Trip.span(t);
@@ -170,7 +169,7 @@ class TripStore {
     // tail trimmed, then the index switched to header h with that generation.
     private function commit(t as Dictionary<String, Object?>?, parts as Array<[Number, Number, Number]>,
             h as Dictionary<String, Object>, now as Number) as Number {
-        var g = count("g") + 1;
+        var g = next(count("g"));
         var set = g % 2;
         var n = parts.size();
         var rev = h.get("rev") instanceof Number ? h.get("rev") as Number : 0;
@@ -228,14 +227,21 @@ class TripStore {
             return;
         }
         var d = v instanceof Dictionary ? v as Dictionary<String, Object> : null;
-        var g = d != null && bounded(d.get("g"), G_MOST) ? d.get("g") as Number : 0;
-        if (d == null || !bounded(d.get("g"), G_MOST) || !bounded(d.get("n"), TripValues.MOST)
+        var g = d != null && bounded(d.get("g"), TripValues.G_MOST) ? d.get("g") as Number : 0;
+        if (d == null || !bounded(d.get("g"), TripValues.G_MOST) || !bounded(d.get("n"), TripValues.MOST)
                 || !bounded(d.get("m"), TripValues.MOST)) {
             index = {"g" => g, "n" => 0, "m" => TripValues.MOST} as Dictionary<String, Object>;
             _unknown = true;
             return;
         }
         index = d;
+        // A mark of ended is trusted only on a header this app writes: one that is not would hide a
+        // trip for good.
+        if (isTrue(index.get("ended")) && !(same(index.get("v"), Trip.VERSION) && index.get("tripId") instanceof String
+                && bounded(index.get("rev"), 0x7fffffff) && Trip.isTime(index.get("fetchedAt")))) {
+            index = copy(index);
+            index.remove("ended");
+        }
         var version = index.get("v");
         outdated = count("n") > 0 && version instanceof Number && version != Trip.VERSION;
     }
@@ -324,6 +330,11 @@ class TripStore {
     private function count(key as String) as Number {
         var v = index.get(key);
         return v instanceof Number ? v : 0;
+    }
+
+    // The generation after g.
+    private function next(g as Number) as Number {
+        return g < TripValues.G_MOST ? g + 1 : 2 + (g + 1) % 2;
     }
 
     private function isTrue(v as Object?) as Boolean {

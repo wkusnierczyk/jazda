@@ -179,8 +179,18 @@ class Session {
         }
     }
 
-    // Asks the store to end a trip (TripStore.end), and keeps asking at each wake until it has.
+    // Asks the store to end a trip (TripStore.end), and keeps asking at each wake until it has. A
+    // marked end of whatever is stored (header null) ends the trip shown instead, when there is one:
+    // the store may hold another, if the shown one's write failed. Neither replaces a marked end still
+    // waiting, which an unmarked one would weaken and a null header would point elsewhere.
     private function endTrip(now as Number, header as Dictionary<String, Number or String>?, marked as Boolean) as Void {
+        if (header == null && marked) {
+            header = index;
+        }
+        if (_ending && _endMarked && (header == null || !marked)) {
+            retryEnd(now);
+            return;
+        }
         if (header != null && marked) {
             _endedId = header.get("tripId") as String;
         }
@@ -345,8 +355,8 @@ class Session {
             deviceId = null;
             pairedWith = null;
             forgetPairing();
-            dropTrip();
             endTrip(now, null, false);
+            dropTrip();
             answered = false;
             unpaired = true;
             succeed(now);
@@ -359,10 +369,10 @@ class Session {
             var t = d.get("timeline");
             var kind = t == null ? Trip.BAD : Trip.check(t);
             if (t == null || kind == Trip.OUTDATED) {
-                dropTrip();
                 if (t == null) {
                     endTrip(now, null, true);
                 }
+                dropTrip();
                 noTrip = t == null;
                 outdated = t != null;
                 answered = true;

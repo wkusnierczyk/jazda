@@ -17,6 +17,10 @@ module TripValues {
     const MARGIN = 8192;
     const FAULT_MARGIN = 4096;
 
+    // The largest generation: the one after it is 2 or 3, of the same parity, so the sets still
+    // alternate and a Number never overflows. Reusing a generation is harmless (TripStore.readIndex).
+    const G_MOST = 0x3fffffff;
+
     // A timeline that needs more values than this is not stored.
     const MOST = 32;
     // A run takes stops while its estimate stays within this, and at least one.

@@ -355,6 +355,8 @@ module TripStoreTest {
         Test.assertEqual(cuts([transfer, later()], short), 9);
         // writing, the index, and tripWrite deleted.
         Test.assertEqual(cuts([transfer], null), 3);
+        // writing, the six values of the set left deleted, the index, and tripWrite deleted.
+        Test.assertEqual(cuts([transfer, later()], null), 9);
         clear();
         return true;
     }
@@ -386,6 +388,7 @@ module TripStoreTest {
             }
             var back = reopen();
             var t = loaded();
+            bounded(back, "cut at " + at);
             if (!crashed) {
                 Test.assertMessage(same(t, change) && back.fault == null, "complete at " + at);
                 break;
@@ -401,6 +404,108 @@ module TripStoreTest {
             Test.assertMessage(same(loaded(), change) && reopen().fault == null, "completed after the cut at " + at);
         }
         return crashes;
+    }
+
+    // The bounds hold: no value in the set in use from n on, none in the other from m on.
+    function bounded(st as TripStore, what as String) as Void {
+        var g = n(st, "g");
+        for (var i = 0; i <= TripValues.MOST; i++) {
+            Test.assertMessage(i < n(st, "n") || Storage.getValue(TripValues.key(g % 2, i)) == null, what + ": set in use, " + i);
+            Test.assertMessage(i < n(st, "m") || Storage.getValue(TripValues.key((g + 1) % 2, i)) == null, what + ": other set, " + i);
+        }
+    }
+
+    // A full store at any write of a switch: the revision before stays whole, the reason held (and
+    // stored, unless the record itself was refused), the bounds hold, and a shorter revision written
+    // after it, then the end, keep them.
+    (:test)
+    function aFullStoreAtAnyWrite(logger as Logger) as Boolean {
+        var short = fixture(Rez.JsonData.transfer);
+        short.put("legs", (short.get("legs") as Array<Object>).slice(0, 2));
+        short.put("rev", 16);
+        for (var at = 1; at <= 9; at++) {
+            clear();
+            new TripStore(new Shelf()).write(fixture(Rez.JsonData.transfer), NOW);
+            var shelf = new TestShelf();
+            shelf.fullAt = at;
+            var st = new TripStore(shelf);
+            st.load();
+            var r = st.write(later(), NOW + 60);
+            var back = reopen();
+            bounded(back, "full at " + at);
+            if (r == TripStore.STORED) {
+                Test.assertMessage(same(loaded(), later()), "stored, full at " + at);
+            } else {
+                Test.assertMessage(same(loaded(), fixture(Rez.JsonData.transfer)) && "full".equals(code(st))
+                    && (at == 1 || "full".equals(code(back))), "14 kept, full at " + at);
+            }
+            Test.assertEqual(back.write(short, NOW + 120), TripStore.STORED);
+            bounded(back, "short after full at " + at);
+            Test.assertMessage(same(loaded(), short), "short after full at " + at);
+            back.end(NOW + 180, null, true);
+            bounded(reopen(), "ended after full at " + at);
+        }
+        clear();
+        return true;
+    }
+
+    // At the largest generation, the next is 2: the sets still alternate, and what is written reads back.
+    (:test)
+    function theGenerationWrapsWithoutOverflow(logger as Logger) as Boolean {
+        clear();
+        var st = new TripStore(new Shelf());
+        st.write(fixture(Rez.JsonData.transfer), NOW);
+        var i = Storage.getValue(TripValues.INDEX) as Dictionary<String, Object>;
+        // Move the stored set 1 to generation G_MOST, which is odd: set 1 still.
+        Test.assertEqual(TripValues.G_MOST % 2, 1);
+        for (var k = 0; k < 6; k++) {
+            var v = Storage.getValue(TripValues.key(1, k)) as Dictionary<String, Object>;
+            v.put("g", TripValues.G_MOST);
+            Storage.setValue(TripValues.key(1, k), v as Storage.ValueType);
+        }
+        i.put("g", TripValues.G_MOST);
+        Storage.setValue(TripValues.INDEX, i as Storage.ValueType);
+        st = reopen();
+        Test.assertMessage(n(st, "g") == TripValues.G_MOST && same(loaded(), fixture(Rez.JsonData.transfer)), "at the largest");
+        st.write(later(), NOW + 60);
+        var ok = n(st, "g") == 2 && n(reopen(), "g") == 2 && same(loaded(), later());
+        clear();
+        return ok;
+    }
+
+    // A mark of ended on a header this app does not write is not trusted; on one it does, it is.
+    (:test)
+    function aForeignTombstoneIsNotTrusted(logger as Logger) as Boolean {
+        clear();
+        Storage.setValue(TripValues.INDEX, {"g" => 7, "n" => 0, "m" => 0, "tripId" => "t_3c51", "ended" => true});
+        Test.assertMessage(!reopen().isEnded("t_3c51"), "no header");
+        Storage.setValue(TripValues.INDEX, {"g" => 7, "n" => 0, "m" => 0, "v" => 2, "tripId" => "t_3c51", "rev" => 2,
+            "fetchedAt" => 1773295080, "ended" => true});
+        Test.assertMessage(!reopen().isEnded("t_3c51"), "another version");
+        Storage.setValue(TripValues.INDEX, {"g" => 7, "n" => 0, "m" => 0, "v" => 1, "tripId" => "t_3c51", "rev" => 2,
+            "fetchedAt" => 1773295080, "ended" => true});
+        var ok = reopen().isEnded("t_3c51");
+        clear();
+        return ok;
+    }
+
+    // A trip too large to store, short of memory to end the one stored: nothing changes, the reason
+    // kept, and the next answer does it all.
+    (:test)
+    function aTooLargeTripWithAFailedEnd(logger as Logger) as Boolean {
+        clear();
+        new TripStore(new Shelf()).write(fixture(Rez.JsonData.transfer), NOW);
+        var shelf = new TestShelf();
+        shelf.reported = TripValues.MARGIN - 1;
+        var st = new TripStore(shelf);
+        st.load();
+        Test.assertEqual(st.write(long(65), NOW + 60), TripStore.NOT_STORED);
+        Test.assertMessage("lowMemory".equals(code(st)) && rev(loaded()) == 14, "kept, low memory");
+        shelf.reported = -1;
+        Test.assertEqual(st.write(long(65), NOW + 120), TripStore.NOT_STORED);
+        var ok = "tooLarge".equals(code(st)) && loaded() == null && reopen().isEnded("t_8f2c");
+        clear();
+        return ok;
     }
 
     // A value missing on the first read, as a writer moving on would leave it, is read again: the trip
@@ -697,6 +802,29 @@ module TripStoreTest {
         var late = paired(1773296940 + Trip.GRACE);
         answer(late, 1773296940 + Trip.GRACE, {"timeline" => fixture(Rez.JsonData.direct), "refreshAt" => NOW});
         var ok = late.trip == null && reopen().isEnded("t_3c51");
+        clear();
+        return ok;
+    }
+
+    // Session: no active trip ends the trip shown, which need not be the one stored; one that cannot be
+    // stored is tried again, and the trip is not shown again meanwhile.
+    (:test)
+    function noTripEndsTheTripShown(logger as Logger) as Boolean {
+        clear();
+        var shelf = new TestShelf();
+        var s = new Session("jz1.sample.secret", null, null, null, NOW);
+        s.attach(new TripStore(shelf), NOW);
+        answer(s, NOW, {"timeline" => fixture(Rez.JsonData.transfer), "refreshAt" => NOW + 60});
+        shelf.reported = TripValues.MARGIN - 1;
+        answer(s, NOW + 75, {"timeline" => fixture(Rez.JsonData.direct), "refreshAt" => NOW + 120});
+        answer(s, NOW + 135, {"timeline" => null, "refreshAt" => NOW + 180});
+        Test.assertMessage(rev(loaded()) == 14, "not yet ended");
+        answer(s, NOW + 195, {"timeline" => fixture(Rez.JsonData.direct), "refreshAt" => NOW + 240});
+        Test.assertMessage(s.trip == null, "not shown again");
+        shelf.reported = -1;
+        s.expire(NOW + 240);
+        var st = reopen();
+        var ok = st.isEnded("t_3c51") && !st.isEnded("t_8f2c") && loaded() == null;
         clear();
         return ok;
     }
