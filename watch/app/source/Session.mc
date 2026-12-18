@@ -393,8 +393,10 @@ class Session {
                     index = Trip.index(timeline, index, now);
                     trip = timeline;
                     noTrip = false;
-                    // A trip written supersedes an end still waiting to be stored.
-                    if (st != null && st.write(timeline, now) == TripStore.STORED) {
+                    // A trip written supersedes an end still waiting to be stored, and so does the stored
+                    // trip made active again before its unmarked end could be written.
+                    if (st != null && (st.write(timeline, now) == TripStore.STORED
+                            || (!_endMarked && tripId.equals(st.index.get("tripId"))))) {
                         _ending = false;
                         _endHeader = null;
                     }

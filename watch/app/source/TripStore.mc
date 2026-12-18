@@ -145,17 +145,20 @@ class TripStore {
     // when its arrival and the grace period have passed by the watch's clock. A trip ended unmarked
     // (the backend has none, another too large to store, the watch unpaired) is written whole again
     // when fetched, since a companion may make it active again. Nothing to do when that
-    // trip is already marked ended, or when null or unmarked finds no trip stored. NOT_STORED when a
-    // write could not be made: the caller tries again.
+    // trip is already marked ended, or when null or unmarked finds no trip stored: the store then
+    // holds what it should, and a record of an earlier failure goes. NOT_STORED when a write could not
+    // be made: the caller tries again.
     function end(now as Number, header as Dictionary<String, Number or String>?, marked as Boolean) as Number {
         var h;
         if (header == null || !marked) {
             if (count("n") == 0) {
+                done();
                 return STORED;
             }
             h = copy(index);
         } else {
             if (isEnded(header.get("tripId") as String)) {
+                done();
                 return STORED;
             }
             h = {} as Dictionary<String, Object>;

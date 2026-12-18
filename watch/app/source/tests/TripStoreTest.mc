@@ -848,6 +848,40 @@ module TripStoreTest {
         return ok;
     }
 
+    // Session: an end with nothing left to end clears the record of the failure before it: a trip too
+    // large, then no active trip.
+    (:test)
+    function anEndWithNothingToEndClearsTheFault(logger as Logger) as Boolean {
+        clear();
+        var s = paired(NOW);
+        answer(s, NOW, {"timeline" => fixture(Rez.JsonData.transfer), "refreshAt" => NOW + 60});
+        answer(s, NOW + 75, {"timeline" => long(65), "refreshAt" => NOW + 120});
+        Test.assertMessage("tooLarge".equals(code(s.store as TripStore)), "too large");
+        answer(s, NOW + 135, {"timeline" => null, "refreshAt" => NOW + 180});
+        var ok = (s.store as TripStore).fault == null && Storage.getValue(TripValues.FAULT) == null && reopen().fault == null;
+        clear();
+        return ok;
+    }
+
+    // Session: the stored trip made active again cancels its unmarked end still waiting, even when its
+    // own refresh cannot be written either.
+    (:test)
+    function theSameTripAgainCancelsItsEnd(logger as Logger) as Boolean {
+        clear();
+        var shelf = new TestShelf();
+        var s = new Session("jz1.sample.secret", null, null, null, NOW);
+        s.attach(new TripStore(shelf), NOW);
+        answer(s, NOW, {"timeline" => fixture(Rez.JsonData.transfer), "refreshAt" => NOW + 60});
+        shelf.reported = TripValues.MARGIN - 1;
+        answer(s, NOW + 75, {"timeline" => null, "refreshAt" => NOW + 120});
+        answer(s, NOW + 135, {"timeline" => fixture(Rez.JsonData.transfer), "refreshAt" => NOW + 180});
+        shelf.reported = -1;
+        s.expire(NOW + 160);
+        var ok = s.trip != null && rev(loaded()) == 14;
+        clear();
+        return ok;
+    }
+
     // Session: no active trip, or a token no longer valid, ends the stored trip.
     (:test)
     function noTripOrA401EndsTheStoredTrip(logger as Logger) as Boolean {
