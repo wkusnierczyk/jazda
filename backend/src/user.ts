@@ -101,7 +101,8 @@ export class User extends DurableObject<Env> {
    * Starts a new user: the companion that redeemed a code as its first
    * device, with its token, and the watch the code was for, enrolled.
    */
-  start(companion: NewCompanion, watch: Enrollment, now: number): Device {
+  start(companion: NewCompanion, watch: Enrollment): Device {
+    const now = Date.now();
     if (!this.hasSchema()) {
       for (const statement of SCHEMA) this.sql.exec(statement);
       this.schemaReady = true;
@@ -117,13 +118,18 @@ export class User extends DurableObject<Env> {
   }
 
   /**
-   * Enrolls a watch whose code a companion of this user redeemed. False when
-   * the user no longer exists (its last device was revoked meanwhile).
+   * Enrolls a watch whose code a companion of this user redeemed, if the
+   * companion's token still stands. False when it does not: the companion,
+   * or the whole user, was revoked since the request was authenticated.
    */
-  enroll(watch: Enrollment, now: number): boolean {
+  enroll(watch: Enrollment, companionTokenHash: string): boolean {
     if (!this.hasSchema()) return false;
+    const now = Date.now();
     return this.ctx.storage.transactionSync(() => {
-      if (this.sql.exec("SELECT 1 FROM devices LIMIT 1").toArray().length === 0) return false;
+      const standing = this.sql
+        .exec("SELECT 1 FROM tokens WHERE hash = ?", companionTokenHash)
+        .toArray().length;
+      if (standing === 0) return false;
       this.insertEnrollment(watch, now);
       return true;
     });
@@ -135,8 +141,9 @@ export class User extends DurableObject<Env> {
    * the one before. `null` when the watch is neither enrolled nor a device:
    * never enrolled, its enrollment expired, or it was revoked.
    */
-  claim(deviceId: string, tokenHash: string, now: number): Device | null {
+  claim(deviceId: string, tokenHash: string): Device | null {
     if (!this.hasSchema()) return null;
+    const now = Date.now();
     return this.ctx.storage.transactionSync(() => {
       if (!this.findDevice(deviceId)) {
         const enrollment = this.sql
@@ -165,8 +172,9 @@ export class User extends DurableObject<Env> {
    * The device a token belongs to, counted against its rate limit, with its
    * `lastSeenAt` brought up to date.
    */
-  authorize(tokenHash: string, now: number): Authorization {
+  authorize(tokenHash: string): Authorization {
     if (!this.hasSchema()) return { status: "unauthorized" };
+    const now = Date.now();
     const row = this.sql
       .exec<DeviceRow>(
         `SELECT d.id, d.kind, d.label, d.created_at, d.last_seen_at

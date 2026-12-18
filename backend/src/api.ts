@@ -25,7 +25,10 @@ import {
 import type { Pairings } from "./pairings";
 import type { User } from "./user";
 
-// The pairing and device endpoints (docs/api.md).
+// The pairing and device endpoints (docs/api.md). Every request body is read
+// before anything is looked up, and every time that matters is taken inside
+// the Durable Object that acts on it, so a body held back by the client
+// neither outlives a revocation nor carries an old time into a limit.
 
 function users(env: Env, userId: string): DurableObjectStub<User> {
   return env.USERS.get(env.USERS.idFromName(userId));
@@ -42,6 +45,7 @@ function unauthorized(): Response {
 
 interface Caller {
   userId: string;
+  tokenHash: string;
   device: Device;
 }
 
@@ -49,14 +53,15 @@ interface Caller {
  * The device the request's token belongs to, counted against its limit; a
  * response when there is none or it is over its limit.
  */
-async function authenticate(request: Request, env: Env, now: number): Promise<Caller | Response> {
+async function authenticate(request: Request, env: Env): Promise<Caller | Response> {
   const token = bearerToken(request);
   const userId = token === null ? null : tokenUserId(token);
   if (token === null || userId === null) return unauthorized();
-  const result = await users(env, userId).authorize(await sha256(token), now);
+  const tokenHash = await sha256(token);
+  const result = await users(env, userId).authorize(tokenHash);
   switch (result.status) {
     case "ok":
-      return { userId, device: result.device };
+      return { userId, tokenHash, device: result.device };
     case "rate-limited":
       return rateLimited(result.retryAfterSeconds);
     case "unauthorized":
@@ -65,7 +70,7 @@ async function authenticate(request: Request, env: Env, now: number): Promise<Ca
 }
 
 /** `POST /api/pairings`: the watch asks for a code and a claim secret. */
-export async function createPairing(request: Request, env: Env, now: number): Promise<Response> {
+export async function createPairing(request: Request, env: Env): Promise<Response> {
   const body = await readObject(request);
   const kind = body["kind"];
   if (!isWatchKind(kind)) return error(400, "kind must be watch-app");
@@ -77,7 +82,6 @@ export async function createPairing(request: Request, env: Env, now: number): Pr
     kind,
     label,
     ip: clientAddress(request),
-    now,
   });
   switch (result.status) {
     case "created":
@@ -101,15 +105,12 @@ export async function createPairing(request: Request, env: Env, now: number): Pr
  * `POST /api/pairings/redeem`: a companion submits the code. A companion with
  * a token adds the watch to its user; one without becomes the first device of
  * a new user and gets its own token. The watch's token never passes here.
+ *
+ * Three steps: `Pairings` reserves the code, the user's object enrolls the
+ * watch, `Pairings` marks the code enrolled. Until the last, the watch's
+ * claim reads as pending, never as gone.
  */
-export async function redeemPairing(request: Request, env: Env, now: number): Promise<Response> {
-  let caller: Caller | null = null;
-  if (request.headers.has("authorization")) {
-    const result = await authenticate(request, env, now);
-    if (result instanceof Response) return result;
-    if (isWatchKind(result.device.kind)) return error(403, "only a companion redeems a code");
-    caller = result;
-  }
+export async function redeemPairing(request: Request, env: Env): Promise<Response> {
   const body = await readObject(request);
   const code = normalizeCode(stringField(body, "code"));
   if (code === null) return error(400, "code is not a pairing code");
@@ -117,15 +118,17 @@ export async function redeemPairing(request: Request, env: Env, now: number): Pr
   if (!isCompanionKind(kind)) return error(400, "kind must be web-app");
   const label = labelField(body, "Web app");
 
+  let caller: Caller | null = null;
+  if (request.headers.has("authorization")) {
+    const result = await authenticate(request, env);
+    if (result instanceof Response) return result;
+    if (isWatchKind(result.device.kind)) return error(403, "only a companion redeems a code");
+    caller = result;
+  }
+
   const userId = caller?.userId ?? randomId(ID_BYTES);
   const companionLabel = caller?.device.label ?? label;
-  const result = await pairings(env).redeem(
-    code,
-    userId,
-    companionLabel,
-    clientAddress(request),
-    now,
-  );
+  const result = await pairings(env).redeem(code, userId, companionLabel, clientAddress(request));
   switch (result.status) {
     case "rate-limited":
       return rateLimited(result.retryAfterSeconds);
@@ -141,56 +144,61 @@ export async function redeemPairing(request: Request, env: Env, now: number): Pr
     label: result.label,
     expiresAt: result.expiresAt,
   };
+
   if (caller) {
-    const enrolled = await users(env, userId).enroll(enrollment, now);
-    // The caller's user lost its last device between the two steps.
-    if (!enrolled) return unauthorized();
+    // The token is checked again in the same transaction as the enrollment:
+    // a companion revoked since it was authenticated enrolls nothing.
+    if (!(await users(env, userId).enroll(enrollment, caller.tokenHash))) {
+      await pairings(env).cancel(code);
+      return unauthorized();
+    }
+    await pairings(env).confirm(code);
     return json({ watch });
   }
   const token = newToken(userId);
   const device = await users(env, userId).start(
     { deviceId: randomId(ID_BYTES), kind, label, tokenHash: await sha256(token) },
     enrollment,
-    now,
   );
+  await pairings(env).confirm(code);
   return json({ watch, device, token }, { status: 201 });
 }
 
 /**
  * `POST /api/pairings/claim`: the watch polls with its claim secret until the
- * code is redeemed, then gets its own token. `Pairings` only says whose watch
- * it is; the user's own object turns the enrollment into a device, so a claim
+ * code is redeemed, then gets its own token. `Pairings` says whose watch it
+ * is; the user's own object turns the enrollment into a device, so a claim
  * cut short can be repeated, and a watch revoked or a user deleted meanwhile
  * stays gone.
  */
-export async function claimPairing(request: Request, env: Env, now: number): Promise<Response> {
+export async function claimPairing(request: Request, env: Env): Promise<Response> {
   const body = await readObject(request);
   const claimSecret = stringField(body, "claimSecret");
   if (!isClaimSecret(claimSecret)) return error(400, "claimSecret is malformed");
-  const result = await pairings(env).claim(await sha256(claimSecret), clientAddress(request), now);
+  const result = await pairings(env).claim(await sha256(claimSecret), clientAddress(request));
+  const pending = (expiresAt: number): Response =>
+    json({ status: "pending", expiresAt: isoTime(expiresAt), pollSeconds: CLAIM_POLL_SECONDS });
   switch (result.status) {
     case "rate-limited":
       return rateLimited(result.retryAfterSeconds);
     case "not-found":
       return error(404, "no such pairing, or it expired");
     case "pending":
-      return json({
-        status: "pending",
-        expiresAt: isoTime(result.expiresAt),
-        pollSeconds: CLAIM_POLL_SECONDS,
-      });
+      return pending(result.expiresAt);
     case "redeemed":
       break;
   }
   const token = newToken(result.userId);
-  const device = await users(env, result.userId).claim(result.deviceId, await sha256(token), now);
-  if (!device) return error(404, "no such pairing, or it expired");
-  return json({ status: "paired", device, token, pairedWith: result.companionLabel });
+  const device = await users(env, result.userId).claim(result.deviceId, await sha256(token));
+  if (device) return json({ status: "paired", device, token, pairedWith: result.companionLabel });
+  // Redeemed but not yet enrolled: the redemption is still under way.
+  if (!result.enrolled) return pending(result.expiresAt);
+  return error(404, "no such pairing, or it expired");
 }
 
 /** `GET /api/devices`: the caller's user's devices. */
-export async function listDevices(request: Request, env: Env, now: number): Promise<Response> {
-  const caller = await authenticate(request, env, now);
+export async function listDevices(request: Request, env: Env): Promise<Response> {
+  const caller = await authenticate(request, env);
   if (caller instanceof Response) return caller;
   const devices = await users(env, caller.userId).listDevices();
   return json({
@@ -202,10 +210,9 @@ export async function listDevices(request: Request, env: Env, now: number): Prom
 export async function revokeDevice(
   request: Request,
   env: Env,
-  now: number,
   deviceId: string,
 ): Promise<Response> {
-  const caller = await authenticate(request, env, now);
+  const caller = await authenticate(request, env);
   if (caller instanceof Response) return caller;
   if (!isId(deviceId)) return error(404, "no such device");
   const revoked = await users(env, caller.userId).revokeDevice(deviceId);

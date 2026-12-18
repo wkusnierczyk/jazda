@@ -19,13 +19,11 @@ function health(request: Request): Response {
   return json(body);
 }
 
-type Handler = (request: Request, env: Env, now: number) => Promise<Response>;
+type Handler = (request: Request, env: Env) => Promise<Response>;
 
 function only(method: string, handler: Handler): Handler {
-  return (request, env, now) =>
-    request.method === method
-      ? handler(request, env, now)
-      : Promise.resolve(methodNotAllowed(method));
+  return (request, env) =>
+    request.method === method ? handler(request, env) : Promise.resolve(methodNotAllowed(method));
 }
 
 const routes: ReadonlyMap<string, Handler> = new Map([
@@ -40,12 +38,11 @@ const devicePath = /^\/api\/devices\/([^/]+)$/;
 async function route(request: Request, env: Env): Promise<Response> {
   const { pathname } = new URL(request.url);
   if (pathname === "/api/health") return health(request);
-  const now = Date.now();
   const handler = routes.get(pathname);
-  if (handler) return handler(request, env, now);
+  if (handler) return handler(request, env);
   const deviceId = devicePath.exec(pathname)?.[1];
   if (deviceId !== undefined) {
-    return only("DELETE", (r, e, n) => revokeDevice(r, e, n, deviceId))(request, env, now);
+    return only("DELETE", (r, e) => revokeDevice(r, e, deviceId))(request, env);
   }
   return error(404, "not found");
 }

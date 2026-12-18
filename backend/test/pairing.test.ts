@@ -9,7 +9,7 @@ import {
   PAIRING_REDEEM_LIMIT,
 } from "../src/config";
 import type { Pairings } from "../src/pairings";
-import { sha256 } from "../src/secrets";
+import { randomId, sha256 } from "../src/secrets";
 import {
   base,
   call,
@@ -19,6 +19,7 @@ import {
   createPairing,
   freshAddress,
   listDevices,
+  type NewPairing,
   pairNewUser,
   redeem,
   type Redeemed,
@@ -103,6 +104,29 @@ describe("POST /api/pairings", () => {
     });
     expect(response.status).toBe(413);
     expect(pulled).toBeLessThan(10);
+  });
+
+  it("takes the time when the request is acted on, not when it arrived", async () => {
+    let finish: () => void = () => undefined;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"kind": "watch-app"'));
+        finish = () => {
+          controller.enqueue(new TextEncoder().encode("}"));
+          controller.close();
+        };
+      },
+    });
+    const response = exports.default.fetch(`${base}/api/pairings`, {
+      method: "POST",
+      headers: { "cf-connecting-ip": freshAddress() },
+      body,
+    });
+    const later = start.getTime() + 20 * 60_000;
+    vi.setSystemTime(later);
+    finish();
+    const created: NewPairing = await (await response).json();
+    expect(created.expiresAt).toBe(new Date(later + CODE_TTL_MS).toISOString());
   });
 
   it("is rate-limited per address", async () => {
@@ -281,13 +305,82 @@ describe("the claim flow", () => {
     const lookedUp = await pairingsObject().claim(
       await sha256(pairing.claimSecret),
       freshAddress(),
-      start.getTime(),
     );
     expect(lookedUp.status).toBe("redeemed");
     const retried = await claim(pairing.claimSecret);
     expect(retried.status).toBe(200);
     const watch: Claimed = await retried.json();
     expect(watch.status).toBe("paired");
+  });
+
+  it("reads as pending, not gone, while a redemption is between its steps", async () => {
+    const pairing = await createPairing();
+    // `Pairings` has reserved the code, the user's object has not enrolled the watch yet.
+    const reserved = await pairingsObject().redeem(
+      pairing.code,
+      randomId(16),
+      "Sample laptop",
+      freshAddress(),
+    );
+    expect(reserved.status).toBe("redeemed");
+    const polled = await claim(pairing.claimSecret);
+    expect(polled.status).toBe(200);
+    expect(await polled.json()).toMatchObject({ status: "pending" });
+    // A redemption that never finishes ends with the claim window.
+    vi.setSystemTime(start.getTime() + CLAIM_WINDOW_MS);
+    expect((await claim(pairing.claimSecret)).status).toBe(404);
+  });
+
+  it("does not let a companion revoked while its request body was held back enroll a watch", async () => {
+    const { companion, watch } = await pairNewUser();
+    const pairing = await createPairing();
+    let send: (chunk: string) => void = () => undefined;
+    let finish: () => void = () => undefined;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        send = (chunk) => {
+          controller.enqueue(new TextEncoder().encode(chunk));
+        };
+        finish = () => {
+          controller.close();
+        };
+      },
+    });
+    const pending = exports.default.fetch(`${base}/api/pairings/redeem`, {
+      method: "POST",
+      headers: {
+        "cf-connecting-ip": freshAddress(),
+        authorization: `Bearer ${companion.token}`,
+      },
+      body,
+    });
+    send(`{"code": "${pairing.code}"`);
+    // The companion is revoked by the user's watch while the body is held back.
+    const revoked = await call(`/api/devices/${companion.id}`, {
+      method: "DELETE",
+      token: watch.token,
+    });
+    expect(revoked.status).toBe(204);
+    send("}");
+    finish();
+    expect((await pending).status).toBe(401);
+    // The code was never used: the owner can still redeem it.
+    expect((await redeem(pairing.code)).status).toBe(201);
+  });
+
+  it("refuses to enroll for a companion token that no longer stands", async () => {
+    const { companion } = await pairNewUser();
+    const stub = env.USERS.get(env.USERS.idFromName(companion.token.split(".")[1] ?? ""));
+    const enrolled = await stub.enroll(
+      {
+        deviceId: randomId(16),
+        kind: "watch-app",
+        label: "Sample watch",
+        expiresAt: start.getTime() + CLAIM_WINDOW_MS,
+      },
+      await sha256(`${companion.token}x`),
+    );
+    expect(enrolled).toBe(false);
   });
 
   it("adds the watch to the user of a companion that has a token", async () => {
@@ -347,7 +440,7 @@ describe("redemption limits", () => {
     const now = start.getTime();
     await runInDurableObject(pairingsObject(), async (instance) => {
       for (let i = 0; i < PAIRING_REDEEM_FAILURE_LIMIT.requests; i++) {
-        const result = await instance.redeem("222222", "sample-user", "", freshAddress(), now);
+        const result = await instance.redeem("222222", "sample-user", "", freshAddress());
         expect(result.status).toBe("not-found");
       }
     });
@@ -365,7 +458,7 @@ describe("refused redemptions", () => {
     const now = start.getTime();
     await runInDurableObject(pairingsObject(), async (instance) => {
       for (let i = 0; i < PAIRING_REDEEM_FAILURE_LIMIT.requests; i++) {
-        await instance.redeem("222222", "sample-user", "", freshAddress(), now);
+        await instance.redeem("222222", "sample-user", "", freshAddress());
       }
     });
     const address = freshAddress();

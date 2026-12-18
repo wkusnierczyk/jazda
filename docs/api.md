@@ -9,7 +9,7 @@ The backend's HTTP interface, which the watch app and the companions call. Every
 - **Errors** are `{ "error": "<message>" }` with the status code saying what happened. The message is for people; clients act on the status code alone, since the watch may not be handed the body of an error.
 - **Times** are ISO 8601 in UTC, with milliseconds: `2026-03-02T07:35:00.000Z`.
 - **Authentication**: `Authorization: Bearer <token>`, and nowhere else. A token in the URL is ignored, because URLs end up in logs. A missing, malformed, unknown or revoked token is `401` with `www-authenticate: Bearer realm="jazda"`.
-- **Rate limits**: a refused request is `429` with `retry-after` in seconds. Refused requests are not counted.
+- **Rate limits**: a refused request is `429` with `retry-after` in seconds. A request a limit refuses does not count against that limit, nor against any limit checked with it in the same step. A request with a token counts against the token's limit once the token is accepted, whatever happens to it after: a redemption the pairing limits then refuse still cost the token one request.
 - **Methods**: a path called with another method is `405` with `allow`; an unknown path is `404`.
 
 | Status | Meaning |
@@ -128,7 +128,7 @@ The watch polls, every `pollSeconds`, with its claim secret in the body. No toke
 { "claimSecret": "<43 characters>" }
 ```
 
-- `200` `{ "status": "pending", "expiresAt": "...", "pollSeconds": 5 }` until a companion redeems the code.
+- `200` `{ "status": "pending", "expiresAt": "...", "pollSeconds": 5 }` until a companion has redeemed the code and the watch is enrolled in the companion's user.
 - `200` once it has:
 
   ```json

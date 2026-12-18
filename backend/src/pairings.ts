@@ -29,7 +29,8 @@ const SCHEMA = [
     expires_at INTEGER NOT NULL,
     user_id TEXT,
     companion_label TEXT,
-    redeemed_at INTEGER
+    redeemed_at INTEGER,
+    enrolled_at INTEGER
   )`,
   "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
   RATE_LIMITS_SCHEMA,
@@ -46,6 +47,7 @@ interface PairingRow extends Record<string, SqlStorageValue> {
   user_id: string | null;
   companion_label: string | null;
   redeemed_at: number | null;
+  enrolled_at: number | null;
 }
 
 interface RateLimited {
@@ -78,6 +80,10 @@ export type ClaimResult =
       label: string;
       /** The label of the companion that redeemed the code, for the watch to show. */
       companionLabel: string;
+      /** Whether the user's object has the watch enrolled; until then a claim is pending. */
+      enrolled: boolean;
+      /** The end of the claim window. */
+      expiresAt: number;
     }
   | RateLimited
   | { status: "not-found" };
@@ -88,7 +94,6 @@ export interface NewPairing {
   kind: WatchKind;
   label: string;
   ip: string;
-  now: number;
 }
 
 export class Pairings extends DurableObject<Env> {
@@ -115,9 +120,10 @@ export class Pairings extends DurableObject<Env> {
   /** A new code for a watch, unique among the codes in flight. */
   async create(input: NewPairing): Promise<CreateResult> {
     const address = await this.addressKey(input.ip);
+    const now = Date.now();
     const result = this.ctx.storage.transactionSync((): CreateResult => {
-      this.deleteExpired(input.now);
-      const verdict = hit(this.sql, `create:${address}`, PAIRING_CREATE_LIMIT, input.now);
+      this.deleteExpired(now);
+      const verdict = hit(this.sql, `create:${address}`, PAIRING_CREATE_LIMIT, now);
       if (!verdict.allowed)
         return { status: "rate-limited", retryAfterSeconds: verdict.retryAfterSeconds };
       const live = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM pairings").one().n;
@@ -126,7 +132,7 @@ export class Pairings extends DurableObject<Env> {
       while (this.sql.exec("SELECT 1 FROM pairings WHERE code = ?", code).toArray().length > 0) {
         code = generateCode();
       }
-      const expiresAt = input.now + CODE_TTL_MS;
+      const expiresAt = now + CODE_TTL_MS;
       this.sql.exec(
         `INSERT INTO pairings (code, claim_hash, device_id, kind, label, expires_at)
          VALUES (?, ?, ?, ?, ?, ?)`,
@@ -152,9 +158,9 @@ export class Pairings extends DurableObject<Env> {
     userId: string,
     companionLabel: string,
     ip: string,
-    now: number,
   ): Promise<RedeemResult> {
     const address = await this.addressKey(ip);
+    const now = Date.now();
     const result = this.ctx.storage.transactionSync((): RedeemResult => {
       // Both limits are checked before either counts, so a refused attempt costs nothing.
       const key = `redeem:${address}`;
@@ -206,8 +212,9 @@ export class Pairings extends DurableObject<Env> {
    * its device joins. Claims may repeat until the pairing ends, so a response
    * lost on the way to the watch can be asked for again.
    */
-  async claim(claimHash: string, ip: string, now: number): Promise<ClaimResult> {
+  async claim(claimHash: string, ip: string): Promise<ClaimResult> {
     const address = await this.addressKey(ip);
+    const now = Date.now();
     const result = this.ctx.storage.transactionSync((): ClaimResult => {
       const verdict = hit(this.sql, `claim:${address}`, PAIRING_CLAIM_LIMIT, now);
       if (!verdict.allowed)
@@ -230,11 +237,27 @@ export class Pairings extends DurableObject<Env> {
         kind: row.kind as WatchKind,
         label: row.label,
         companionLabel: row.companion_label ?? "",
+        enrolled: row.enrolled_at !== null,
+        expiresAt: row.expires_at,
       };
     });
     // A poll leaves a counter behind even when it finds nothing.
     await this.scheduleCleanup();
     return result;
+  }
+
+  /** Marks a redeemed code's watch as enrolled in its user's object. */
+  confirm(code: string): void {
+    this.sql.exec(
+      "UPDATE pairings SET enrolled_at = ? WHERE code = ? AND redeemed_at IS NOT NULL",
+      Date.now(),
+      code,
+    );
+  }
+
+  /** Ends a redeemed code whose watch could not be enrolled; its claim is then not found. */
+  cancel(code: string): void {
+    this.sql.exec("DELETE FROM pairings WHERE code = ? AND enrolled_at IS NULL", code);
   }
 
   override async alarm(): Promise<void> {
