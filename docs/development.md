@@ -75,12 +75,12 @@ Each command runs from the tier's directory.
 ### The npm tiers
 
 - **Node.js** is the LTS release named in the root `.nvmrc` (26 at first), which both tiers and CI use. Each tier has its own `package.json` and lockfile; CI installs with `npm ci`.
-- **Scripts**, the same in both: `build` (type-check and bundle), `test`, `dev` (a local server), `lint`; the backend adds `deploy`. Tools such as Wrangler are each tier's development dependencies, run through these scripts, never installed globally.
+- **Scripts**, the same in both: `build` (type-check and bundle), `test`, `dev` (a local server), `lint`; the backend adds `deploy` and `types`. Tools such as Wrangler are each tier's development dependencies, run through these scripts, never installed globally.
 - **The backend** runs in a local Workers runtime, not plain Node.js, for `dev` and for its tests. No test needs the open data API key: tests run on recorded sample responses. The key is a Worker secret (#15). A local run against live data reads it from a file outside the checkout, as #15 sets up; `backend/.gitignore` lists `.dev.vars` and `.env` from the first commit all the same.
 - **The backend's toolchain**, every development dependency pinned to an exact version in `backend/package.json`:
   - Wrangler for `dev`, `deploy` and the bundle; `build` bundles with `wrangler deploy --dry-run --outdir dist`, which needs no account.
   - Vitest with `@cloudflare/vitest-plugin`, which runs the tests inside the local Workers runtime (workerd), configured from `wrangler.jsonc`.
-  - TypeScript in strict mode, type-checked by `build`. The Worker's and the runtime's types are generated into `worker-configuration.d.ts` by `npm run types` (`wrangler types`), the one extra script; the file is not committed, and `build` and `lint` generate it first.
+  - TypeScript in strict mode, type-checked by `build`. The Worker's and the runtime's types are generated into `worker-configuration.d.ts` by `npm run types` (`wrangler types`); the file is not committed, and `build` and `lint` generate it first.
   - ESLint with `typescript-eslint`'s strict type-checked rules for `lint`. TypeScript stays on 6.0 until `typescript-eslint` supports 7.
 - **The contract fixtures in the backend's tests** are read when the tests are bundled (`backend/test/fixtures.ts`), since the Workers runtime has no file system. Their test is skipped until `contract/fixtures/` exists.
 - **`backend/wrangler.jsonc` holds no account id, route or secret**: those are #15's, and `npm run deploy` stays the owner's local command. The one route so far is `GET /api/health`, which answers with the status and the version and nothing else.

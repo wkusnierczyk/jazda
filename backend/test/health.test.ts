@@ -1,6 +1,6 @@
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import worker, { type Health } from "../src/index";
+import type { Health } from "../src/index";
 import { version } from "../package.json";
 
 const base = "https://jazda.test";
@@ -23,6 +23,7 @@ describe("GET /api/health", () => {
   it("answers HEAD", async () => {
     const response = await exports.default.fetch(`${base}/api/health`, { method: "HEAD" });
     expect(response.status).toBe(200);
+    expect(await response.text()).toBe("");
   });
 
   it("refuses other methods", async () => {
@@ -33,8 +34,9 @@ describe("GET /api/health", () => {
 });
 
 describe("other paths", () => {
-  it("are not found", () => {
-    const response = worker.fetch(new Request(`${base}/api/nothing`));
+  it("are not found, uncached", async () => {
+    const response = await exports.default.fetch(`${base}/api/nothing`);
     expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control")).toBe("no-store");
   });
 });
