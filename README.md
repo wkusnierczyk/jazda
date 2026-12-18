@@ -17,7 +17,7 @@ Design phase; the tiers are being scaffolded ([`docs/development.md`](docs/devel
 | [`contract/`](contract/README.md) | The trip timeline's schema and sample timelines, shared by every tier |
 | [`docs/architecture.md`](docs/architecture.md) | Tiers, communication paths, open data limits and caching, storage, compute, reliability, running on Cloudflare (limits, push, the EU jurisdiction, cost), security |
 | [`docs/api.md`](docs/api.md) | The backend's HTTP interface: pairing, devices, tokens, trip search, rate limits |
-| [`docs/watch-app.md`](docs/watch-app.md) | The watch app today: pairing, fetching the active trip, the placeholder screen, its log |
+| [`docs/watch-app.md`](docs/watch-app.md) | The watch app today: pairing, fetching the active trip, keeping it offline, the data's age, the placeholder screen, its log |
 | [`docs/ticket-qr.md`](docs/ticket-qr.md) | Whether a ticket QR code can be shown on the watch |
 | [`docs/decisions.md`](docs/decisions.md) | Decisions taken and decisions still open |
 | [`docs/development.md`](docs/development.md) | Repository layout, the one version, how each tier builds and tests |

@@ -20,14 +20,24 @@ module SettingsTest {
             && !Settings.isOn("true");
     }
 
-    // The menu has every setting of settings.xml, in its order: debug, a toggle showing its value.
+    // The menu has every setting of settings.xml, in its order: debug, a toggle showing its value;
+    // with it on, the storage probe after it. The flag is restored as it was.
     (:test)
     function theMenuHasTheDebugToggle(logger as Logger) as Boolean {
-        var menu = SettingsMenu.build();
-        var item = menu.getItem(0);
-        Test.assertMessage(item instanceof WatchUi.ToggleMenuItem, "item 0 is a toggle");
-        Test.assertMessage(menu.getItem(1) == null, "one item");
-        var toggle = item as WatchUi.ToggleMenuItem;
-        return toggle.getId() == :debug && toggle.isEnabled() == Settings.debug();
+        var was = Settings.debug();
+        var ok = true;
+        var states = [false, true] as Array<Boolean>;
+        for (var i = 0; i < states.size(); i++) {
+            Settings.setDebug(states[i]);
+            var menu = SettingsMenu.build();
+            var item = menu.getItem(0);
+            Test.assertMessage(item instanceof WatchUi.ToggleMenuItem, "item 0 is a toggle");
+            var toggle = item as WatchUi.ToggleMenuItem;
+            ok = ok && toggle.getId() == :debug && toggle.isEnabled() == states[i];
+            var probe = menu.getItem(1);
+            ok = ok && (states[i] ? probe != null && probe.getId() == :probe && menu.getItem(2) == null : probe == null);
+        }
+        Settings.setDebug(was);
+        return ok;
     }
 }

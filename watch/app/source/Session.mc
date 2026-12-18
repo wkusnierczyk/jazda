@@ -11,6 +11,11 @@ import Toybox.Lang;
 // token, and fetches the active trip (GET /api/trips/active) at once and then by Cadence. A 401 there
 // means the token is no longer valid: it forgets it and pairs again. Every other status, negative
 // codes and Communications.UNKNOWN_ERROR (0) included, is a failure, and backs off.
+//
+// The active trip is kept in a TripStore when one is attached (attach; in every build, and in the unit
+// tests that need it, over a Shelf they control): read back at launch, so the trip shows at once with
+// no connection, written whole on each new revision, and ended an hour after its last arrival
+// (Trip.GRACE), when the backend has none, or when the token is no longer valid.
 class Session {
 
     // The requests, and none.
@@ -80,10 +85,12 @@ class Session {
     // Whether a 401 ended the last pairing, so the pairing screen says to pair again.
     var unpaired as Boolean = false;
 
-    // The active trip's timeline as last fetched, once Trip.check has passed it, and its header with
-    // got, spanFrom and spanTo (Trip.index); null with no trip.
+    // The active trip's timeline as last fetched or read back at launch, once Trip.check has passed it,
+    // and its header with got, spanFrom and spanTo (Trip.index); null with no trip.
     var trip as Dictionary<String, Object?>?;
     var index as Dictionary<String, Number or String>?;
+    // Where the trip is stored; null when nothing is (the unit tests that do not need it).
+    var store as TripStore?;
     // Whether an answer to the trip's read has come since the app paired or started, and what it said
     // when there was no trip to show.
     var answered as Boolean = false;
@@ -97,7 +104,7 @@ class Session {
     var failure as Number?;
     var inFlight as Number = NONE;
     var offline as Boolean = false;
-    // When the app started: the data's counted age starts no earlier (#25).
+    // When the app started: the data's counted age starts no earlier (Age).
     var launched as Number;
     // The claim's poll interval, in seconds.
     var poll as Number = POLL;
@@ -128,6 +135,45 @@ class Session {
 
     function paired() as Boolean {
         return token != null;
+    }
+
+    // Keeps the trip in store from now on, and when paired, shows the trip stored there at once,
+    // unless it has ended by now. A trip stored in a format this app cannot read says to update it.
+    // The store is read unpaired too, since its next write continues from the stored index.
+    function attach(store as TripStore, now as Number) as Void {
+        self.store = store;
+        var t = store.load();
+        if (token == null) {
+            return;
+        }
+        outdated = store.outdated;
+        if (t != null) {
+            trip = t;
+            var i = Trip.index(t, null, now);
+            var got = store.index.get("got");
+            if (got instanceof Number) {
+                i.put("got", got);
+            }
+            index = i;
+        }
+        expire(now);
+    }
+
+    // The trip ends by the watch's clock, Trip.GRACE after its last expected arrival, whether or not an
+    // answer says so: it is no longer shown, and the store ends it.
+    function expire(now as Number) as Void {
+        var i = index;
+        if (i != null && Trip.isOver(i.get("spanTo") as Number, now)) {
+            dropTrip();
+            noTrip = true;
+            endStored(now);
+        }
+    }
+
+    // The data's age as the screen colours it (Age.PLAIN or Age.AMBER); PLAIN with no trip.
+    function ageState(now as Number) as Number {
+        var i = index;
+        return i != null ? Age.state(now, i, launched) : Age.PLAIN;
     }
 
     // The app is closing: the request in flight is cancelled, its answer dropped if one still comes,
@@ -269,6 +315,7 @@ class Session {
             pairedWith = null;
             forgetPairing();
             dropTrip();
+            endStored(now);
             answered = false;
             unpaired = true;
             succeed(now);
@@ -282,6 +329,9 @@ class Session {
             var kind = t == null ? Trip.BAD : Trip.check(t);
             if (t == null || kind == Trip.OUTDATED) {
                 dropTrip();
+                if (t == null) {
+                    endStored(now);
+                }
                 noTrip = t == null;
                 outdated = t != null;
                 answered = true;
@@ -290,9 +340,23 @@ class Session {
             }
             if (kind == Trip.OK) {
                 var timeline = t as Dictionary<String, Object?>;
-                index = Trip.index(timeline, index, now);
-                trip = timeline;
-                noTrip = false;
+                var st = store;
+                var over = Trip.isOver(Trip.span(timeline)[1], now);
+                if (over || (st != null && st.isEnded(timeline.get("tripId") as String))) {
+                    // Ended by the watch's clock, now or before: not shown, and not stored again.
+                    dropTrip();
+                    if (over) {
+                        endStored(now);
+                    }
+                    noTrip = true;
+                } else {
+                    index = Trip.index(timeline, index, now);
+                    trip = timeline;
+                    noTrip = false;
+                    if (st != null) {
+                        st.write(timeline, now);
+                    }
+                }
                 outdated = false;
                 answered = true;
                 succeed(Cadence.afterAnswer(now, refreshAt));
@@ -312,6 +376,13 @@ class Session {
     private function dropTrip() as Void {
         trip = null;
         index = null;
+    }
+
+    private function endStored(now as Number) as Void {
+        var st = store;
+        if (st != null) {
+            st.end(now);
+        }
     }
 
     private function succeed(next as Number) as Void {
@@ -349,7 +420,7 @@ class Session {
         if (token == null) {
             return shown(now) == null ? GETTING_CODE : WAITING;
         }
-        if (!answered) {
+        if (!answered && trip == null && !outdated) {
             return LOADING;
         }
         if (outdated) {

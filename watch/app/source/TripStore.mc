@@ -1,0 +1,314 @@
+import Toybox.Lang;
+
+// The active trip in app storage, so that the app shows it at once on launch and keeps it through
+// tunnels and lost connections: docs/architecture.md, On the watch: small values. The index, trip,
+// names the set of values in use, and a new revision is written whole to the other set before the
+// index switches to it, so a reader sees the old revision or the new one, never a mix, whatever stops
+// a write half-way. Every write is checked against a free-memory margin (Shelf); one that cannot be
+// made stops the sequence, leaves the index as it was, and is recorded in tripWrite. Its storage is a
+// Shelf, which the unit tests replace with one that fails on cue (TripStoreTest).
+class TripStore {
+
+    // What write and end did.
+    enum {
+        // Written whole, refreshed (fetchedAt), or nothing to write.
+        STORED,
+        // The store marks this trip ended: not written.
+        ENDED,
+        // Not written; why is in fault.
+        NOT_STORED
+    }
+
+    var shelf as Shelf;
+    // I: the stored index (g, the generation; n, its values; m, what the other set may still hold; and
+    // the trip's header), held in memory; never read back after a write.
+    var index as Dictionary<String, Object>;
+    // tripWrite as found at start, or as recorded since: why the last write did not complete (code, g,
+    // rev, at, free); null once one did. A "writing" left by the generation the index already names is
+    // stale, and not kept.
+    var fault as Dictionary<String, Object>?;
+    // Whether a tripWrite may be stored, so that a write that completes deletes it.
+    private var _faultStored as Boolean = false;
+    // Whether the next write skips step 1 and writes the trip whole: the store was found torn at start.
+    var repair as Boolean = false;
+    // Whether the stored trip is in a format version this app does not know.
+    var outdated as Boolean = false;
+
+    function initialize(shelf as Shelf) {
+        self.shelf = shelf;
+        index = {"g" => 0, "n" => 0, "m" => 0} as Dictionary<String, Object>;
+    }
+
+    // The stored trip, read at start: the index, tripWrite, then the index's values, joined into the
+    // timeline. Null with none, with one of an unknown format (outdated), or when the store is torn: a
+    // value missing or of another generation on two reads in a row, after which the next write is
+    // whole (repair).
+    function load() as Dictionary<String, Object?>? {
+        readIndex();
+        var f = shelf.get(TripValues.FAULT);
+        _faultStored = f != null;
+        fault = null;
+        if (f instanceof Dictionary) {
+            var d = f as Dictionary<String, Object>;
+            if (!("writing".equals(d.get("code")) && same(d.get("g"), index.get("g")))) {
+                fault = d;
+            }
+        }
+        for (var i = 0; i < 2; i++) {
+            if (count("n") == 0 || outdated) {
+                return null;
+            }
+            var t = values();
+            if (t != null) {
+                return t;
+            }
+            if (i == 0) {
+                readIndex();
+            }
+        }
+        repair = true;
+        return null;
+    }
+
+    // Whether the store marks this trip ended: it is not written again, so that a later revision of an
+    // ended trip cannot bring it back.
+    function isEnded(tripId as String) as Boolean {
+        return isTrue(index.get("ended")) && tripId.equals(index.get("tripId"));
+    }
+
+    // Stores a timeline Trip.check has passed, fetched at now (docs/architecture.md, Writing a
+    // timeline): the same trip and revision refresh fetchedAt alone, one value; a new revision or
+    // trip is written whole to the set not in use, then the index switches to it.
+    function write(t as Dictionary<String, Object?>, now as Number) as Number {
+        shelf.begin();
+        var tripId = t.get("tripId") as String;
+        var rev = t.get("rev") as Number;
+        var mine = tripId.equals(index.get("tripId"));
+        // 1.
+        if (mine && isTrue(index.get("ended"))) {
+            return ENDED;
+        }
+        if (mine && !repair && same(rev, index.get("rev"))) {
+            var h = copy(index);
+            h.put("fetchedAt", t.get("fetchedAt") as Number);
+            if (!put(TripValues.INDEX, h, count("g"), rev, now)) {
+                return NOT_STORED;
+            }
+            index = h;
+            done();
+            return STORED;
+        }
+        // 2.
+        var parts = TripValues.plan(t);
+        if (parts == null) {
+            if (!mine) {
+                end(now);
+            }
+            record("tooLarge", count("g") + 1, rev, now);
+            return NOT_STORED;
+        }
+        var s = Trip.span(t);
+        var got = now;
+        if (mine && index.get("got") instanceof Number) {
+            got = index.get("got") as Number;
+        }
+        var h = {
+            "v" => t.get("v") as Number,
+            "tripId" => tripId,
+            "rev" => rev,
+            "fetchedAt" => t.get("fetchedAt") as Number,
+            "got" => got,
+            "spanFrom" => s[0],
+            "spanTo" => s[1]
+        } as Dictionary<String, Object>;
+        return commit(t, parts, h, now);
+    }
+
+    // Ends the stored trip (its arrival and the grace period passed by the watch's clock, the backend
+    // has none, or the watch was unpaired): a new generation of no values, the index keeping the ended
+    // trip's header, with ended set. Nothing to do when no trip is stored.
+    function end(now as Number) as Number {
+        if (count("n") == 0) {
+            return STORED;
+        }
+        shelf.begin();
+        var h = copy(index);
+        h.put("ended", true);
+        return commit(null, [] as Array<[Number, Number, Number]>, h, now);
+    }
+
+    // Steps 3 to 8: the values of parts to the set not in use, tagged with the next generation, its
+    // tail trimmed, then the index switched to header h with that generation.
+    private function commit(t as Dictionary<String, Object?>?, parts as Array<[Number, Number, Number]>,
+            h as Dictionary<String, Object>, now as Number) as Number {
+        var g = count("g") + 1;
+        var set = g % 2;
+        var n = parts.size();
+        var rev = h.get("rev") instanceof Number ? h.get("rev") as Number : 0;
+        // 3. Left behind by a write that never ends, which the next start shows. One that cannot be
+        // made is held in memory as the reason it could not.
+        var r = record("writing", g, rev, now);
+        if (r != Shelf.OK) {
+            (fault as Dictionary<String, Object>).put("code", reason(r));
+            return NOT_STORED;
+        }
+        // 4. The bound on the other set first covers whatever this write may leave there.
+        if (n > count("m")) {
+            var b = copy(index);
+            b.put("m", n);
+            if (!put(TripValues.INDEX, b, g, rev, now)) {
+                return NOT_STORED;
+            }
+            index = b;
+        }
+        // 5. The index is untouched: a reader keeps the old revision whole.
+        for (var i = 0; i < n; i++) {
+            if (!put(TripValues.key(set, i), TripValues.value(t as Dictionary<String, Object?>, parts[i], g), g, rev, now)) {
+                return NOT_STORED;
+            }
+        }
+        // 6. The tail of an older or a failed write.
+        var m = count("m");
+        for (var i = n; i < m; i++) {
+            shelf.remove(TripValues.key(set, i));
+        }
+        // 7. The switch, one value.
+        h.put("g", g);
+        h.put("n", n);
+        h.put("m", count("n"));
+        if (!put(TripValues.INDEX, h, g, rev, now)) {
+            return NOT_STORED;
+        }
+        index = h;
+        // 8.
+        done();
+        return STORED;
+    }
+
+    // Reads the index; one that is not an index (another build's, a damaged one) counts as none, with
+    // the other set taken as full, so the next write trims it.
+    private function readIndex() as Void {
+        var v = shelf.get(TripValues.INDEX);
+        outdated = false;
+        if (v == null) {
+            index = {"g" => 0, "n" => 0, "m" => 0} as Dictionary<String, Object>;
+            return;
+        }
+        var d = v instanceof Dictionary ? v as Dictionary<String, Object> : null;
+        if (d == null || !bounded(d.get("g"), 0x7fffffff) || !bounded(d.get("n"), TripValues.MOST)
+                || !bounded(d.get("m"), TripValues.MOST)) {
+            index = {"g" => 0, "n" => 0, "m" => TripValues.MOST} as Dictionary<String, Object>;
+            return;
+        }
+        index = d;
+        var version = index.get("v");
+        outdated = count("n") > 0 && version instanceof Number && version != Trip.VERSION;
+    }
+
+    // The values of the index's generation joined into a timeline: values of the same leg join their
+    // stops. Null when one is missing, of another generation, out of order, or the whole is not a
+    // timeline Trip.check passes.
+    private function values() as Dictionary<String, Object?>? {
+        var g = count("g");
+        var set = g % 2;
+        var legs = [] as Array<Dictionary<String, Object?>>;
+        var last = -1;
+        for (var i = 0; i < count("n"); i++) {
+            var v = shelf.get(TripValues.key(set, i));
+            if (!(v instanceof Dictionary)) {
+                return null;
+            }
+            var d = v as Dictionary<String, Object?>;
+            if (!same(d.get("g"), g) || !(d.get("leg") instanceof Number)) {
+                return null;
+            }
+            var leg = d.get("leg") as Number;
+            d.remove("g");
+            d.remove("leg");
+            if (leg == last && legs.size() > 0) {
+                var before = legs[legs.size() - 1].get("stops");
+                var stops = d.get("stops");
+                if (!"ride".equals(d.get("kind")) || !(before instanceof Array) || !(stops instanceof Array)) {
+                    return null;
+                }
+                (before as Array<Object?>).addAll(stops as Array<Object?>);
+            } else if (leg == last + 1) {
+                legs.add(d);
+                last = leg;
+            } else {
+                return null;
+            }
+        }
+        var t = {
+            "v" => index.get("v"),
+            "tripId" => index.get("tripId"),
+            "rev" => index.get("rev"),
+            "fetchedAt" => index.get("fetchedAt"),
+            "legs" => legs
+        } as Dictionary<String, Object?>;
+        return Trip.check(t) == Trip.OK ? t : null;
+    }
+
+    // Writes value under key with the margin; one that cannot be written is recorded, for generation g
+    // and revision rev.
+    private function put(key as String, value as Object, g as Number, rev as Number, now as Number) as Boolean {
+        var r = shelf.put(key, value, TripValues.MARGIN);
+        if (r == Shelf.OK) {
+            return true;
+        }
+        record(reason(r), g, rev, now);
+        return false;
+    }
+
+    // tripWrite's code for what Shelf.put did.
+    private function reason(r as Number) as String {
+        return r == Shelf.FULL ? "full" : "lowMemory";
+    }
+
+    // tripWrite, with its own margin: what is under way or failed. Held in memory whether or not it
+    // could be written. What Shelf.put did.
+    private function record(code as String, g as Number, rev as Number, now as Number) as Number {
+        var f = {"code" => code, "g" => g, "rev" => rev, "at" => now, "free" => shelf.free()} as Dictionary<String, Object>;
+        fault = f;
+        var r = shelf.put(TripValues.FAULT, f, TripValues.FAULT_MARGIN);
+        _faultStored = _faultStored || r == Shelf.OK;
+        return r;
+    }
+
+    // A write completed: the store holds the latest revision.
+    private function done() as Void {
+        if (_faultStored) {
+            shelf.remove(TripValues.FAULT);
+            _faultStored = false;
+        }
+        fault = null;
+        repair = false;
+    }
+
+    // A number field of the index, 0 when it is not one.
+    private function count(key as String) as Number {
+        var v = index.get(key);
+        return v instanceof Number ? v : 0;
+    }
+
+    private function isTrue(v as Object?) as Boolean {
+        return v instanceof Boolean && v;
+    }
+
+    private function bounded(v as Object?, most as Number) as Boolean {
+        return v instanceof Number && v >= 0 && v <= most;
+    }
+
+    private function same(a as Object?, b as Object?) as Boolean {
+        return a instanceof Number && b instanceof Number && a == b;
+    }
+
+    private function copy(d as Dictionary<String, Object>) as Dictionary<String, Object> {
+        var out = {} as Dictionary<String, Object>;
+        var keys = d.keys();
+        for (var i = 0; i < keys.size(); i++) {
+            out.put(keys[i], d.get(keys[i]) as Object);
+        }
+        return out;
+    }
+}
