@@ -3,6 +3,7 @@ import { TRIP_KEEP_MAX_MS, TRIP_SEARCH_LIMIT } from "./config";
 import { decodeRef, findConnection, type Found } from "./connection";
 import { COMPANION_KINDS, isWatchKind } from "./devices";
 import { error, json, readObject } from "./http";
+import { idleRefreshAt } from "./interval";
 import { companionOnly, notConfigured, ojpCall, planningBudget, upstreamFailure } from "./search";
 import { ID_BYTES, isId, randomId } from "./secrets";
 import type { Ride, Timeline } from "./timeline";
@@ -145,14 +146,16 @@ export async function listTrips(request: Request, env: Env): Promise<Response> {
 
 /**
  * `GET /api/trips/active`, the watch's read: `{ "timeline": ..., "refreshAt": ... }`, the
- * active trip's timeline and when the monitor refreshes it next (absent when no refresh is to
- * come); `{ "timeline": null }` when no trip is active. Never an error status for "no trip": the
- * watch may not be handed an error's body, and must tell no trip from a failure.
+ * active trip's timeline and when the watch fetches next (`Trip.readWithRefresh`);
+ * `{ "timeline": null, "refreshAt": ... }` when no trip is active, the idle interval from now.
+ * `refreshAt` is in every answer, so the backend sets the watch's pace all day. Never an error
+ * status for "no trip": the watch may not be handed an error's body, and must tell no trip from a
+ * failure.
  */
 export async function readActiveTrip(request: Request, env: Env): Promise<Response> {
   const caller = await authenticate(request, env);
   if (caller instanceof Response) return caller;
-  if (caller.activeTripId === null) return json({ timeline: null });
+  if (caller.activeTripId === null) return noTrip();
   const read = await trips(env, caller.activeTripId).readWithRefresh(
     caller.userId,
     caller.activeGen,
@@ -160,11 +163,15 @@ export async function readActiveTrip(request: Request, env: Env): Promise<Respon
   if (read === null) {
     // Ended, or deleted, since the listing said otherwise: the listing goes too.
     await users(env, caller.userId).forgetTrip(caller.activeTripId);
-    return json({ timeline: null });
+    return noTrip();
   }
   // The timeline as stored, not parsed and written again.
-  const refreshAt = read.refreshAt === null ? "" : `,"refreshAt":${String(read.refreshAt)}`;
-  return jsonText(`{"timeline":${read.timeline}${refreshAt}}`);
+  return jsonText(`{"timeline":${read.timeline},"refreshAt":${String(read.refreshAt)}}`);
+}
+
+/** The watch's read with no active trip: the next fetch at the idle interval. */
+function noTrip(): Response {
+  return json({ timeline: null, refreshAt: idleRefreshAt(Date.now()) });
 }
 
 /** `PUT /api/trips/active`: makes a trip the active one, or with `null` leaves none active. */

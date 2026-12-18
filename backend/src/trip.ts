@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { budget } from "./budget";
 import { REFRESH, REFRESH_BACKOFF, TRIP_GRACE_MS, TRIP_KEEP_MAX_MS } from "./config";
 import { type ConnectionRef, findConnection } from "./connection";
-import { alertChange, lastArrival, planRefresh } from "./interval";
+import { alertChange, idleRefreshAt, lastArrival, planRefresh, spanStart } from "./interval";
 import {
   type OjpCall,
   OjpError,
@@ -196,10 +196,13 @@ export class Trip extends DurableObject<Env> {
   }
 
   /**
-   * The timeline as `read` gives it, and when the monitor refreshes it next, Unix seconds: the
-   * time its alarm is set for, as the budget or a backoff stretched it, which before the
-   * monitored span is the span's start. `null` when no refresh is to come: the trip is not
-   * active, or has arrived. Read from the alarm, never computed anew, so a read never moves it.
+   * The timeline as `read` gives it, and when the watch fetches next, `refreshAt`, Unix seconds.
+   * In the monitored span it is when the monitor refreshes next: the time its alarm is set for,
+   * as the budget or a backoff stretched it, read from the alarm, never computed anew, so a read
+   * never moves it. Before the span it is the earlier of the alarm, which is then the span's
+   * start, and the idle interval from now (`idleRefreshAt`). When no refresh is to come (the
+   * trip is not active, or has arrived, or its next try falls at or past the arrival), it is the
+   * idle interval from now.
    *
    * The caller reads this trip because the user lists it as active, with generation `gen`. A
    * trip not active, told last by an older generation, missed its start (a request cut short
@@ -208,7 +211,7 @@ export class Trip extends DurableObject<Env> {
   async readWithRefresh(
     userId: string,
     gen: number,
-  ): Promise<{ timeline: string; refreshAt: number | null } | null> {
+  ): Promise<{ timeline: string; refreshAt: number } | null> {
     const now = Date.now();
     let row = this.owned(userId, now);
     if (!row) return null;
@@ -217,16 +220,20 @@ export class Trip extends DurableObject<Env> {
       row = this.owned(userId, now);
       if (!row) return null;
     }
+    const idle = idleRefreshAt(now);
     const legs = (JSON.parse(row.timeline) as Timeline).legs;
     const arrival = lastArrival(legs);
     if (row.active !== 1 || arrival === null || now >= arrival) {
-      return { timeline: row.timeline, refreshAt: null };
+      return { timeline: row.timeline, refreshAt: idle };
     }
     // While the alarm runs, it is consumed: a refresh is under way, due now. An alarm at or past
     // the arrival (a backoff, the budget) is no refresh: none will run.
     const alarm = (await this.ctx.storage.getAlarm()) ?? now;
-    if (alarm >= arrival) return { timeline: row.timeline, refreshAt: null };
-    return { timeline: row.timeline, refreshAt: Math.ceil(alarm / 1000) };
+    if (alarm >= arrival) return { timeline: row.timeline, refreshAt: idle };
+    const next = Math.ceil(alarm / 1000);
+    const start = spanStart(legs);
+    const before = start !== null && now < start;
+    return { timeline: row.timeline, refreshAt: before ? Math.min(next, idle) : next };
   }
 
   /**

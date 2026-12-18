@@ -285,8 +285,14 @@ The watch's read: the active trip's timeline, and when the monitor refreshes it 
 }
 ```
 
-- **`refreshAt`** is when the monitor's next refresh is due, in Unix seconds: the time its alarm is set for, as the budget or a backoff may have stretched it, so the watch fetches after it lands and never faster than the trip is refreshed ([`architecture.md`](architecture.md), *The watch's fetches and the data's age*). Before the monitored span (an hour before the first departure) it is the span's start; once the trip has arrived, or when the next try (a backoff, the budget) falls at or past the arrival, it is absent. A read never moves it, and it may be a little past when a refresh is under way. One exception: a trip the user lists as active whose monitor never heard so (a request cut short between the two) has its monitor started by this read. It is not part of the timeline, which the watch stores; `makeWebRequest` hands the watch the body and never the headers, so it is in the body.
-- **No active trip** is `200` `{ "timeline": null }`, not an error status: the watch may not be handed an error's body, and must tell "no trip" from a failure. So is an active trip that has ended.
+- **`refreshAt`**, in every answer, is when the watch should fetch next, in Unix seconds, so the backend sets the watch's pace all day ([`architecture.md`](architecture.md), *The watch's fetches and the data's age*):
+  - in the monitored span (from an hour before the first departure to the last arrival), when the monitor's next refresh is due: the time its alarm is set for, as the budget or a backoff may have stretched it, so the watch fetches after it lands and never faster than the trip is refreshed. A read never moves it, and it may be a little past when a refresh is under way;
+  - before the span, the earlier of the span's start and now plus the idle interval;
+  - once the trip has arrived, or when the monitor's next try (a backoff, the budget) falls at or past the arrival, and with no active trip, now plus the idle interval.
+
+  The idle interval is 5 minutes (`IDLE_INTERVAL_MS` in `backend/src/config.ts`), rounded up to the second; the backend may lengthen it later, at night say, without a watch release. `refreshAt` is not part of the timeline, which the watch stores; `makeWebRequest` hands the watch the body and never the headers, so it is in the body.
+- **The monitor's start**: a trip the user lists as active whose monitor never heard so (a request cut short between the two) has its monitor started by this read, the one change a read makes.
+- **No active trip** is `200` `{ "timeline": null, "refreshAt": 1773297360 }`, not an error status: the watch may not be handed an error's body, and must tell "no trip" from a failure. So is an active trip that has ended.
 
 ### `PUT /api/trips/active`
 

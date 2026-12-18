@@ -2,7 +2,13 @@ import { env } from "cloudflare:workers";
 import { reset, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Budget, budget } from "../src/budget";
-import { OJP_BUDGET, REFRESH, REFRESH_BACKOFF, TRIP_GRACE_MS } from "../src/config";
+import {
+  IDLE_INTERVAL_MS,
+  OJP_BUDGET,
+  REFRESH,
+  REFRESH_BACKOFF,
+  TRIP_GRACE_MS,
+} from "../src/config";
 import type { Ride, Timeline } from "../src/timeline";
 import { Trip, trips } from "../src/trip";
 import { type TripSummary, User } from "../src/user";
@@ -82,7 +88,7 @@ async function runAlarm(tripId: string, clock: string, answer: () => Response): 
 
 interface Read {
   timeline: Timeline;
-  refreshAt?: number;
+  refreshAt: number;
 }
 
 /** The watch's read of the active trip. */
@@ -164,14 +170,22 @@ describe("the monitor's refresh", () => {
   it("tells the watch when the next refresh is due, as the alarm is set", async () => {
     vi.setSystemTime(at("03:00"));
     const { trip, watch } = await storedTrip();
-    // Before the monitored span: its start, an hour before the first departure.
+    // Before the monitored span: the idle interval from now, while that comes before the span.
+    expect(IDLE_INTERVAL_MS).toBe(5 * MINUTE);
+    expect((await read(watch)).refreshAt).toBe(at("03:05") / 1000);
+    // Then the span's start, an hour before the first departure.
+    vi.setSystemTime(at("05:42"));
     expect((await read(watch)).refreshAt).toBe(at("05:44") / 1000);
-    // Stretched by a backoff.
+    // In the span, the alarm: stretched by a backoff, even past the idle interval.
     await runAlarm(trip.id, "06:32", () => new Response("down", { status: 503 }));
     expect((await read(watch)).refreshAt).toBe((at("06:32") + REFRESH_BACKOFF.base) / 1000);
-    // None once the trip has arrived.
+    await runAlarm(trip.id, "06:33", () => new Response("down", { status: 503 }));
+    await runAlarm(trip.id, "06:35", () => new Response("down", { status: 503 }));
+    await runAlarm(trip.id, "06:39", () => new Response("down", { status: 503 }));
+    expect((await read(watch)).refreshAt).toBe(at("06:47") / 1000);
+    // Once the trip has arrived, no refresh is to come: the idle interval from now.
     await runAlarm(trip.id, "08:21", () => xmlResponse(recording("refine/transfer")));
-    expect((await read(watch)).refreshAt).toBeUndefined();
+    expect((await read(watch)).refreshAt).toBe(at("08:26") / 1000);
   });
 
   it("carries a cancelled trip into its rides, and acts on it within a minute", async () => {
@@ -232,12 +246,13 @@ describe("the monitor's refresh", () => {
     expect(during?.refreshAt).toBe(at("06:32") / 1000);
   });
 
-  it("says no refresh is to come once the trip has arrived, before its alarm has run", async () => {
+  it("paces the watch by the idle interval once the trip has arrived, before its alarm has run", async () => {
     const { watch } = await storedTrip();
-    vi.setSystemTime(at("08:22"));
+    vi.setSystemTime(at("08:22") + 500);
     const after = await read(watch);
     expect(after.timeline.tripId).toBeDefined();
-    expect(after.refreshAt).toBeUndefined();
+    // Rounded up to the second.
+    expect(after.refreshAt).toBe(at("08:27") / 1000 + 1);
   });
 
   it("calls nothing when a slow budget answers past the arrival", async () => {
@@ -325,12 +340,12 @@ describe("the monitor's refresh", () => {
     expect(await alarmOf(trip.id)).toBe(at("06:32"));
   });
 
-  it("gives no refreshAt when the next try falls at or past the arrival", async () => {
+  it("gives the idle interval when the next try falls at or past the arrival", async () => {
     const { trip, watch } = await storedTrip();
     await runAlarm(trip.id, "08:20", () => new Response("down", { status: 503 }));
     expect(await alarmOf(trip.id)).toBe(at("08:21"));
     vi.setSystemTime(at("08:20") + 30_000);
-    expect((await read(watch)).refreshAt).toBeUndefined();
+    expect((await read(watch)).refreshAt).toBe((at("08:25") + 30_000) / 1000);
   });
 
   it("sets its next alarm even when the refresh throws", async () => {
@@ -434,6 +449,7 @@ describe("the monitor's refresh", () => {
     expect(await alarmOf(trip.id)).toBeNull();
     expect(await (await call("/api/trips/active", { token: watch })).json()).toEqual({
       timeline: null,
+      refreshAt: (at("09:21") + IDLE_INTERVAL_MS) / 1000,
     });
     expect(await (await call("/api/trips", { token: companion })).json()).toEqual({ trips: [] });
   });
