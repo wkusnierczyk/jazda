@@ -303,13 +303,18 @@ module SessionTest {
         return s.due == NOW + 600;
     }
 
-    // A request cancelled as the app closes: its answer, if one still comes, changes nothing.
+    // Stopped as the app closes, with a request in flight: its answer, if one still comes, changes
+    // nothing, and nothing more is sent, whenever asked.
     (:test)
-    function aCancelledRequestsAnswerIsDropped(logger as Logger) as Boolean {
+    function aStoppedSessionSendsAndTakesNothing(logger as Logger) as Boolean {
         var s = paired();
         Test.assertEqual(s.request(NOW, true), Session.TRIP);
-        s.cancel();
+        s.stop();
         s.answer(401, null, NOW + 1);
-        return TOKEN.equals(s.token) && s.step == 0 && s.request(NOW + 1, true) == Session.TRIP;
+        Test.assertMessage(TOKEN.equals(s.token) && s.step == 0 && !s.changed && s.status() == Session.LOADING, "dropped");
+        Test.assertEqual(s.request(NOW + 1, true), Session.NONE);
+        var u = unpaired();
+        u.stop();
+        return u.request(NOW + 3600, true) == Session.NONE;
     }
 }

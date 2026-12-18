@@ -17,8 +17,6 @@ class Fetcher {
     private var _timer as Timer.Timer;
     // The backend's address, from the build (the Makefile's BACKEND_URL, resources/strings' Backend).
     private var _backend as String;
-    // Set by stop: a wake or an answer that still comes after it does nothing.
-    private var _stopped as Boolean = false;
 
     function initialize() {
         session = Store.load(Time.now().value());
@@ -33,15 +31,14 @@ class Fetcher {
     // Closing the app stops its requests: one in flight is cancelled, and its answer, if the system
     // still delivers one, dropped.
     function stop() as Void {
-        _stopped = true;
+        session.stop();
         _timer.stop();
-        session.cancel();
         Communications.cancelAllRequests();
         Store.save(session);
     }
 
     function onWake() as Void {
-        if (_stopped) {
+        if (session.stopped) {
             return;
         }
         var now = Time.now().value();
@@ -59,7 +56,7 @@ class Fetcher {
     // The callback of every request: there is never more than one in flight. data is the body parsed
     // from JSON, or null; the backend's errors carry a body too, but the status alone is acted on.
     function onAnswer(code as Number, data as Dictionary or String or Null) as Void {
-        if (_stopped) {
+        if (session.stopped) {
             return;
         }
         var now = Time.now().value();

@@ -10,7 +10,7 @@ On its first launch the app asks the backend for a pairing code and shows it und
 - **Closing the app while a code is shown** keeps the code and its claim secret, so opening it again within the claim window resumes the same pairing; an expired one gets a new code.
 - **A token the backend no longer accepts** (`401`, the watch revoked from a companion) is forgotten at once, and the app asks for a new code, under *Pair again with code*.
 
-The token, the device id, and while pairing the code and its claim secret are small stored values (`source/Store.mc`; [`architecture.md`](architecture.md), *On the watch: small values*). Each is bounded a little over the length [`api.md`](api.md) gives it (a code 16 characters, a claim secret 64, a token 128, a device id 32), and an answer carrying a longer one is a failure: a large stored value can end the app uncatchably. The trip itself is held in memory only, until #26 stores it.
+The token, the device id, and while pairing the code and its claim secret are small stored values (`source/Store.mc`; [`architecture.md`](architecture.md), *On the watch: small values*). Each is bounded a little over the length [`api.md`](api.md) gives it (a code 16 characters, a claim secret 64, a token 128, a device id 32; the companion's label, shown but not stored, 40): an answer with a longer code, claim secret or token is a failure, and a longer device id or label is dropped. A large stored value can end the app uncatchably. The trip itself is held in memory only, until #26 stores it.
 
 ## Fetching the active trip
 

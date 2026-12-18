@@ -91,6 +91,8 @@ class Session {
     var poll as Number = POLL;
     // Whether token, deviceId, code or claimSecret changed since Fetcher last stored them.
     var changed as Boolean = false;
+    // Set by stop: no request is sent, no answer taken.
+    var stopped as Boolean = false;
 
     // From what was stored: a token, or a pairing under way, or neither.
     function initialize(token as String?, deviceId as String?, code as String?, claimSecret as String?,
@@ -111,8 +113,11 @@ class Session {
         return token != null;
     }
 
-    // The request in flight is cancelled (the app is closing): its answer, if one still comes, is dropped.
-    function cancel() as Void {
+    // The app is closing: the request in flight is cancelled, its answer dropped if one still comes,
+    // and nothing more is sent. Fetcher, which the unit tests cannot build, asks stopped before it
+    // does anything, so the rule is here, where they reach it.
+    function stop() as Void {
+        stopped = true;
         inFlight = NONE;
     }
 
@@ -129,7 +134,7 @@ class Session {
     // connection is up, or before the next is due. connected is the reading of connectionAvailable.
     function request(now as Number, connected as Boolean) as Number {
         offline = !connected;
-        if (inFlight != NONE || offline || now < due) {
+        if (stopped || inFlight != NONE || offline || now < due) {
             return NONE;
         }
         inFlight = token != null ? TRIP : claimSecret != null ? CLAIM : CODE;
