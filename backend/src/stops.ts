@@ -20,6 +20,10 @@ export function readStops(root: XmlElement): StopMatch[] {
   if (!delivery) throw new OjpFormatError("no OJPLocationInformationDelivery");
   const stops: StopMatch[] = [];
   for (const result of children(delivery, "PlaceResult")) {
+    // An incomplete result has to be refined before a trip can use it (cookbook,
+    // *LocationInformationRequest v2.0*); it is left out.
+    const complete = textAt(result, "Complete");
+    if (complete === "false" || complete === "0") continue;
     const place = child(result, "Place");
     const ref = textAt(place, "StopPlace", "StopPlaceRef");
     const name = textAt(place, "Name", "Text") ?? textAt(place, "StopPlace", "StopPlaceName", "Text");

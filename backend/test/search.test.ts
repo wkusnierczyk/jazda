@@ -200,6 +200,19 @@ describe("POST /api/trips/search", () => {
     expect((await searchAs(companion.token, tripQuery)).status).toBe(502);
   });
 
+  it("answers 502 when OJP's status is false with no problem code and no trips", async () => {
+    const { companion } = await pairNewUser();
+    ojpAnswers(
+      xmlAnswer(
+        `<OJP xmlns="http://www.vdv.de/ojp" xmlns:siri="http://www.siri.org.uk/siri"><OJPResponse><siri:ServiceDelivery>
+         <siri:ResponseTimestamp>2026-03-12T06:31:00Z</siri:ResponseTimestamp><siri:Status>false</siri:Status>
+         <OJPTripDelivery><siri:ResponseTimestamp>2026-03-12T06:31:00Z</siri:ResponseTimestamp>
+         </OJPTripDelivery></siri:ServiceDelivery></OJPResponse></OJP>`,
+      ),
+    );
+    expect((await searchAs(companion.token, tripQuery)).status).toBe(502);
+  });
+
   it("answers 502 when no trip OJP sent can be carried", async () => {
     const { companion } = await pairNewUser();
     const xml = recordedXml
@@ -365,6 +378,20 @@ describe("POST /api/stops/search", () => {
     answer = empty("<OJPGenericProblemType>OJPGENERIC_OTHER</OJPGenericProblemType>");
     const failed = await call("/api/stops/search", { token: companion.token, body: { query: "Xyz" } });
     expect(failed.status).toBe(502);
+    answer = empty("").replace("<ErrorCondition></ErrorCondition>", "<siri:Status>false</siri:Status>");
+    const silent = await call("/api/stops/search", { token: companion.token, body: { query: "Xyz" } });
+    expect(silent.status).toBe(502);
+  });
+
+  it("leaves out stops OJP marks incomplete", async () => {
+    const { companion } = await pairNewUser();
+    const xml = stopsXml
+      ?.replace("<Complete>true</Complete>", "<Complete>false</Complete>")
+      .replace("<Complete>true</Complete>", "<Complete>1</Complete>");
+    ojpAnswers(xmlAnswer(xml));
+    const response = await call("/api/stops/search", { token: companion.token, body: { query: "See" } });
+    const { stops } = await response.json<{ stops: { ref: string }[] }>();
+    expect(stops.map((stop) => stop.ref)).toEqual(["sample:2101"]);
   });
 
   it("refuses a watch", async () => {

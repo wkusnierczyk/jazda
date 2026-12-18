@@ -188,7 +188,7 @@ Stops whose name matches what the user typed, best match first, at most about te
 }
 ```
 
-`ref` is OJP's reference of the stop place, opaque to the companion, which passes it back as `from` or `to`; `name` is the name to show; `lat` and `lon`, 5 decimals, may be missing. No match is an empty list.
+`ref` is OJP's reference of the stop place, opaque to the companion, which passes it back as `from` or `to`; `name` is the name to show; `lat` and `lon`, 5 decimals, may be missing. Only stop places are listed, and only results OJP marks complete (an incomplete one would need refining before a trip could use it). No match is an empty list; `502` when OJP reports a failure.
 
 ### `POST /api/trips/search`
 
@@ -218,13 +218,13 @@ Connections between two stops, leaving at a time or arriving by one.
 
 - **`legs`** are the trip timeline's legs exactly ([`trip-timeline.md`](trip-timeline.md), `contract/timeline.schema.json`), so a companion shows a connection with the code that shows a trip. Their times are the timeline's, Unix seconds in `[planned, expected]` pairs, not ISO 8601. Walks and margins are timed at OJP's walking pace until the user's pace is stored; `heldPct` is absent, as a search has no history.
 - **`ref`** names the connection for the step that makes it a trip (#22): opaque, not a secret, and not trusted, since a forged one can only name another connection.
-- No connection is an empty list; `404` when OJP does not know `from` or `to`. A connection OJP writes in a shape the timeline cannot carry is left out, and the others are kept; when none is left, or OJP reports a problem other than finding nothing, `502`.
+- No connection is an empty list; `404` when OJP does not know `from` or `to`. A connection OJP writes in a shape the timeline cannot carry is left out, and the others are kept; when none is left, or OJP reports a problem other than finding nothing (a problem code, or a false status with none), `502`.
 
 How an OJP answer becomes the timeline, which the contract's fixtures pin down:
 
 - A `TimedLeg` is a ride. `line` is the published service name spaced from its category (`IC41` is `IC 41`), or the mode and the number for a bus or a tram (`Bus 512`); `dir` is the destination text. The platform is the estimated quay, else the planned one, left out when longer than the schema's 8 characters.
 - A ride is `realtime: false` when no stop of it has a live time (`RecordedAtTime` or `EstimatedTime`) and nothing in it is cancelled: OJP 2.0 has no flag for "no live data", so a leg whose operator sends none has timetabled times only. A ride with live data takes each stop's recorded time, else its estimated one; a time with neither keeps the last delay known before it on the ride, and no expected time comes before the one before it. `Cancelled` on the service makes the ride `cancelled`, `NotServicedStop` the stop.
-- Walks (`ContinuousLeg` on foot, `TransferLeg` on foot) before the first ride and after the last are walk legs, rounded up to whole minutes; between two rides they are the transfer's walk, counted in `marginMin`, never sent as walks. A walk takes its `WalkDuration` when OJP gives one, else its whole `Duration`, which for a `TransferLeg` on this platform is the minimum time the change takes (not the wait after it), so the margin errs short. A connection with a leg by other means (a bicycle, a taxi), a transfer missed by more than a day, or planned times going backwards is left out, as the timeline cannot carry it.
+- Walks (`ContinuousLeg` on foot, `TransferLeg` on foot) before the first ride and after the last are walk legs, rounded up to whole minutes; between two rides they are the transfer's walk, counted in `marginMin`, never sent as walks. A walk takes its `WalkDuration` when OJP gives one, else its whole `Duration`, which for a `TransferLeg` on this platform is the minimum time the change takes (not the wait after it), so the margin errs short. A connection with a leg by other means (a bicycle, a taxi or shuttle transfer, even one offered beside a walk), a transfer missed by more than a day, or planned times going backwards is left out, as the timeline cannot carry it. A boarding stop's live arrival sets the delay its departure starts from.
 - Coordinates come from the answer's places, by stop point; `fetchedAt` is OJP's response time.
 
 ## Rate limits

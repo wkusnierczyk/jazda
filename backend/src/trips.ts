@@ -217,9 +217,9 @@ function readRide(
 }
 
 /**
- * The ways of changing or reaching a stop that are on foot, as OJP's `TransferType` names them;
- * any other (`taxi`, `shuttle`, `parkAndRide`, ...) is not a walk, and the timeline has no leg
- * for it.
+ * OJP's `TransferType`s the timeline can carry: the changes made on foot, and the two that only
+ * say the connection is kept. Any other (`taxi`, `shuttle`, `parkAndRide`, ...) is a means the
+ * timeline has no leg for, even beside a walk.
  */
 const FOOT_TRANSFERS = new Set([
   "walk",
@@ -234,11 +234,9 @@ function readWalk(leg: XmlElement, walk: XmlElement): OjpWalk {
     const mode = textAt(walk, "Service", "PersonalMode");
     if (mode !== "foot") throw new OjpFormatError(`a ContinuousLeg by ${mode ?? "another mode"}`);
   } else {
-    // Several types mean any of them will do; one on foot is enough.
     const types = children(walk, "TransferType").map((type) => type.text.trim());
-    if (types.length > 0 && !types.some((type) => FOOT_TRANSFERS.has(type))) {
-      throw new OjpFormatError(`a TransferLeg by ${types.join(" or ")}`);
-    }
+    const other = types.filter((type) => !FOOT_TRANSFERS.has(type));
+    if (other.length > 0) throw new OjpFormatError(`a TransferLeg by ${other.join(" and ")}`);
   }
   const duration =
     textAt(walk, "WalkDuration") ?? textAt(walk, "Duration") ?? textAt(leg, "Duration");
@@ -335,6 +333,9 @@ function compactRide(ride: OjpRide): Ride {
     return [time.planned, expected];
   };
   const stops = ride.calls.map((call, i): Stop => {
+    // The boarding stop's arrival is not sent, but its live time still sets the delay its
+    // departure starts from.
+    if (i === 0 && call.arr) pair(call.arr);
     const stop: Stop = { n: truncate(call.name, NAME_MAX) };
     const pl = platform(call.quay);
     if (pl !== undefined) stop.pl = pl;

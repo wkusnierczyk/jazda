@@ -188,6 +188,14 @@ export const NO_MATCH_PROBLEMS: ReadonlySet<string> = new Set([
   "LOCATION_NORESULTS",
 ]);
 
+/** Whether any `Status` of the answer, the service delivery's or the service's, is false. */
+export function statusFalse(root: XmlElement): boolean {
+  return descendants(root, "Status").some((status) => {
+    const value = status.text.trim();
+    return value === "false" || value === "0";
+  });
+}
+
 /** The problem codes an OJP delivery reports (`TRIP_NOTRIPFOUND`, ...), in document order. */
 export function problems(root: XmlElement): string[] {
   const codes: string[] = [];

@@ -13,6 +13,7 @@ import {
   OjpError,
   postOjp,
   problems,
+  statusFalse,
   stopRequest,
   tripRequest,
 } from "./ojp";
@@ -20,6 +21,7 @@ import { base64url } from "./secrets";
 import type { Leg } from "./timeline";
 import { readStops, stopRefPattern } from "./stops";
 import { compactLegs, type OjpTrip, readTripDelivery, OjpFormatError } from "./trips";
+import type { XmlElement } from "./xml";
 
 // The companion's search (docs/api.md, *Trip search*): stops by name, then connections between
 // two of them, each as the timeline's legs. Choosing a connection and storing it as a trip is
@@ -52,13 +54,17 @@ function upstreamFailure(thrown: unknown): Response {
 }
 
 /**
- * Refuses an answer with no results that reports a problem other than "nothing matched": OJP
- * failed, which is not the same as finding nothing.
+ * Refuses an answer with no results that reports a problem other than "nothing matched", or a
+ * false status without saying that nothing matched: OJP failed, which is not finding nothing.
  */
-function failedEmpty(codes: string[]): void {
+function failedEmpty(root: XmlElement): void {
+  const codes = problems(root);
   const failures = codes.filter((code) => !NO_MATCH_PROBLEMS.has(code));
   if (failures.length > 0) {
     throw new OjpError("unavailable", `OJP answered no results with ${failures.join(", ")}`);
+  }
+  if (codes.length === 0 && statusFalse(root)) {
+    throw new OjpError("unavailable", "OJP answered no results with a false status");
   }
 }
 
@@ -87,7 +93,7 @@ export async function searchStops(request: Request, env: Env): Promise<Response>
   try {
     const root = await postOjp(call, stopRequest(call, query));
     const stops = readStops(root);
-    if (stops.length === 0) failedEmpty(problems(root));
+    if (stops.length === 0) failedEmpty(root);
     return json({ stops });
   } catch (thrown) {
     return upstreamFailure(thrown);
@@ -178,7 +184,7 @@ export async function searchTrips(request: Request, env: Env): Promise<Response>
       if (delivery.skipped.length > 0) {
         throw new OjpError("unavailable", "no trip the timeline can carry");
       }
-      failedEmpty(codes);
+      failedEmpty(root);
     }
   } catch (thrown) {
     return upstreamFailure(thrown);

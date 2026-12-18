@@ -169,6 +169,21 @@ describe("compaction", () => {
     expect(bus?.stops[2]?.arr).toEqual([1773334920, 1773334980]);
   });
 
+  it("starts the boarding departure from the delay of the boarding arrival", () => {
+    // The S 23 reached Seewil 5 minutes late (recorded), and its departure has no estimate.
+    const ride = rides(
+      legsOf("direct", (xml) =>
+        xml.replace(
+          /(<ServiceDeparture>\s*<TimetabledTime>2026-03-12T06:12:00Z<\/TimetabledTime>)\s*<EstimatedTime>[^<]*<\/EstimatedTime>/,
+          "<ServiceArrival><TimetabledTime>2026-03-12T06:10:00Z</TimetabledTime>" +
+            "<RecordedAtTime>2026-03-12T06:15:00Z</RecordedAtTime></ServiceArrival>\n$1",
+        ),
+      ),
+    )[0];
+    expect(ride?.stops[0]?.arr).toBeUndefined();
+    expect(ride?.stops[0]?.dep).toEqual([1773295920, 1773296220]);
+  });
+
   it("reads 1 as true", () => {
     const bus = rides(
       legsOf("no-live-data", (xml) =>
@@ -199,6 +214,24 @@ describe("compaction", () => {
       "a ContinuousLeg by bicycle",
     ],
     [
+      "a taxi transfer, even a protected one",
+      (xml: string) =>
+        xml.replace(
+          "<TransferType>walk</TransferType>",
+          "<TransferType>taxi</TransferType><TransferType>protectedConnection</TransferType>",
+        ),
+      "a TransferLeg by taxi",
+    ],
+    [
+      "a transfer by walk or shuttle",
+      (xml: string) =>
+        xml.replace(
+          "<TransferType>walk</TransferType>",
+          "<TransferType>walk</TransferType><TransferType>shuttle</TransferType>",
+        ),
+      "a TransferLeg by shuttle",
+    ],
+    [
       "a taxi transfer",
       (xml: string) => xml.replace("<TransferType>walk</TransferType>", "<TransferType>taxi</TransferType>"),
       "a TransferLeg by taxi",
@@ -207,6 +240,16 @@ describe("compaction", () => {
     const delivery = readTripDelivery(readXml(edit(recorded("transfer").xml)));
     expect(delivery.trips.map((trip) => trip.id)).toEqual(["ID-SAMPLE-TRANSFER-2"]);
     expect(delivery.skipped).toEqual([reason]);
+  });
+
+  it("takes a protected walk as a walk", () => {
+    const legs = legsOf("transfer", (xml) =>
+      xml.replace(
+        "<TransferType>walk</TransferType>",
+        "<TransferType>walk</TransferType><TransferType>protectedConnection</TransferType>",
+      ),
+    );
+    expect(transfers(legs)[0]?.marginMin).toBe(6);
   });
 
   it("refuses a transfer missed by more than a day, which no margin can say", () => {
