@@ -308,7 +308,7 @@ Waiting on `fetch()` is not CPU time, so of a refresh or a search only reading t
 
 Leg projections and track sections would multiply these, and stay off (*What one monitored trip costs*).
 
-The parser is #70's (in review), not decided here: saxes, a streaming parser in plain JavaScript (Workers have no `DOMParser`), fed the answer a chunk at a time, capped at 4 MB, and skipping the subtrees nothing reads. #70 measured it on the owner's Mac on the platform's recorded answers: 0.35 ms for 74 KB and 1.1 ms for 244 KB warm, 3.5 ms for a first parse. Cloudflare's machines are slower than the Mac, and the compaction and the store come on top, so these are a lower bound.
+The parser is #70's choice, not decided here: saxes 6.0.0, a strict streaming parser in plain JavaScript (Workers have no `DOMParser`), fed the answer a chunk at a time, capped at 4 MB (`OJP_MAX_RESPONSE_BYTES`), and skipping the subtrees nothing reads ([`development.md`](development.md)). #70 measured it on the owner's Mac on the platform's recorded answers: 0.35 ms for 74 KB and 1.1 ms for 244 KB warm, 3.5 ms for a first parse. Cloudflare's machines are slower than the Mac, and the compaction and the store come on top, so these are a lower bound.
 
 | Work | Free (10 ms) | Paid (30 s) |
 |:--|:--|:--|
@@ -330,7 +330,7 @@ Every object is SQLite-backed: `User`, `Pairings`, a monitor for each active tri
 
 - **Duration** is billed for the object's 128 MB "regardless of actual usage", while it runs, and while it waits on I/O: a pending operation such as an outbound `fetch()` keeps an object in memory for up to 15 minutes. An idle object **eligible for hibernation** hibernates 10 s after its last request or event and is not billed. It is eligible when no `setTimeout` or `setInterval` callback is set, no I/O or promise passed to `waitUntil()` is unfinished, no request is in progress, and it does not use the WebSocket standard API. An idle object that is not eligible stays billed until it is evicted, 70 to 140 s after its last request or event. So:
   - a monitor's alarm refreshes, stores, sets its next alarm and returns, leaving no timer or promise behind;
-  - every OJP call has a timeout, of some seconds (#32's to set), so that a hung answer cannot hold an object, billed, for 15 minutes;
+  - every OJP call has a timeout, so that a hung answer cannot hold an object, billed, for 15 minutes: #70's client gives up after 10 s (`OJP_TIMEOUT_MS`), and the monitor's refresh (#32) calls through it;
   - no object holds a WebSocket. The watch cannot open one, and the companions poll or get a push.
 - **Alarms.** An object has one alarm at a time, and a new `setAlarm()` replaces the one set: so one monitor a trip, which sets its next alarm after each refresh at the interval of *The refresh interval*. An alarm runs at least once, and a handler that throws is retried up to 6 times, with exponential backoff from 2 s. Two rules follow:
   - **The refresh is idempotent.** An alarm that runs twice, or that finds the last refresh less than 60 s old, stores nothing new and makes no OJP call: a trip is still never refreshed more than once a minute (*The caching rule*, 1).
@@ -366,7 +366,7 @@ A Durable Object can be created in a jurisdiction, from a subnamespace: `env.USE
 
 Per user a day, with the design as it stands:
 
-- two direct trips of 30 minutes, refreshed at the adaptive interval: about 83 refreshes (*How many users each interval fits*), each an alarm and a call to the budget;
+- two direct trips of 30 minutes, refreshed at the adaptive interval: about 83 refreshes (*The refresh interval*), each an alarm and a call to the budget;
 - the watch app open for 45 minutes of each trip, fetching every 30 s: 180 requests;
 - the face, every 5 minutes all day: 288 requests;
 - the web app: about 20 requests.
@@ -385,7 +385,7 @@ That is about 490 Worker requests a day, of which the face makes 288. A month is
 
 - **The face's polling** is the largest share: polling only around trips (from the monitor's start, 60 minutes before the first departure, to the arrival) cuts its 288 requests to about 36, and the day's 490 to about 240. At 1,000 users the Worker requests then fall within the 10 million included, and Paid comes to about $8. How often the face fetches is #60's, and the choice is open for the owner ([`decisions.md`](decisions.md)).
 - **Duration is the uncertain line.** If objects did not hibernate (a timer left set, say), each request would hold its object for 70 to 140 s: about 6,000 GB-s a user a day. One user would still fit Free's 13,000 and Paid's included 400,000 a month, but 1,000 users would cost about $2,000 a month. Measured with one user first (*CPU against the OJP answers*, item 3).
-- **For 1,000 users, Cloudflare is not the cost**: the open data is. The free OJP key carries about 130 users at the adaptive interval (*How many users each interval fits*).
+- **For 1,000 users, Cloudflare is not the cost**: the open data is. The free OJP key carries about 130 users at the adaptive interval (*The refresh interval*).
 
 ### The plan
 
@@ -401,9 +401,10 @@ The design needs no change for Paid. Whatever the plan, it holds to these:
 
 ## Security and privacy
 
-The only secret the system holds is the open data API key, and it never leaves the backend. Everything else is the user's movement data, which is kept briefly and never sold or analysed.
+The system's secrets are the backend's: the open data API keys and the push credentials, and none of them leaves the backend. Everything else is the user's movement data, which is kept briefly and never sold or analysed.
 
 - **API key**: a Worker secret, never in this repository. Anyone running their own backend brings their own opentransportdata key. Watch and phone never see it, so a decompiled `.prg` or APK leaks nothing.
+- **Push credentials**: the VAPID private key that signs web pushes and the Firebase service-account key that mints the Android app's access tokens (*Push*), Worker secrets too, never in this repository. Anyone running their own backend makes their own; the web app gets only the VAPID public key, which is not a secret.
 - **Identity without accounts**: the watch app shows a six-character pairing code; the companion enters it; the backend issues one bearer token per device. The watch collects its own token with a claim secret it got with the code, so the code alone, seen over someone's shoulder, never yields the watch's token. The backend stores only each token's hash. Revoking a device deletes its token. The flow and the endpoints are in [`api.md`](api.md); how the watch face pairs is open (#61).
 - **Transport**: HTTPS only. Every request carries its token in the `Authorization` header, never in the URL, because URLs end up in logs.
 - **Abuse limits**: per-token rate limits in the Worker cap what a leaked token costs the backend; the API key's quota is protected by the caching rule and the backend-wide budget (*Open data: limits, refresh and caching*); pairing is limited per client address and, for wrong codes, globally ([`api.md`](api.md), *Rate limits*).
