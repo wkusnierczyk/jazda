@@ -6,7 +6,7 @@ The watch answers three questions at a glance: am I on time, where am I, and wha
 
 ## Status
 
-Design phase. No code yet. Built first for one user's own trips, and open source from the start.
+Design phase; the tiers are being scaffolded ([`docs/development.md`](docs/development.md)). Built first for one user's own trips, and open source from the start.
 
 ## Documents
 
