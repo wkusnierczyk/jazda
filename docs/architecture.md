@@ -277,7 +277,7 @@ The backend is one Worker with Durable Objects (*Storage and persistence*). This
 | Worker requests | 100,000 a day, reset at 00:00 UTC | 10 million a month, then $0.30 a million |
 | CPU an invocation | 10 ms | 30 s by default, up to 5 min |
 | CPU billed | none | 30 million ms a month, then $0.02 a million ms |
-| Subrequests an invocation (an OJP call, a push) | 50 | 10,000 |
+| Subrequests an invocation (an OJP call, a push) | 50 | 10,000 by default, configurable higher |
 | Memory an isolate | 128 MB | 128 MB |
 | Durable Object requests, alarm invocations included | 100,000 a day | 1 million a month, then $0.15 a million |
 | Durable Object duration | 13,000 GB-s a day | 400,000 GB-s a month, then $12.50 a million GB-s |
@@ -290,7 +290,7 @@ The Free plan has only SQLite-backed Durable Objects, which is the kind the back
 **Past a limit.**
 
 - **CPU**: an isolate has "some built-in flexibility" for a Worker that runs over "infrequently"; otherwise the caller gets Error 1102, "Worker exceeded resource limits", and the logs show the outcome `exceededCpu`.
-- **Free's Worker requests**: Error 1027 for every request after the 100,000th of the day.
+- **Free's Worker requests**: Error 1027 for every request after the 100,000th of the day (or, on a route set to fail open, the request bypasses the Worker, which for an API with no origin behind it is no better).
 - **Free's Durable Object limits**: "further operations on your Durable Objects may fail with an error".
 - Free's daily limits reset at 00:00 UTC, which is 01:00 in Switzerland in winter and 02:00 in summer. Nothing is billed, and nothing degrades in between: a limit reached at 17:00 takes the backend down for the evening's trips. The watch keeps its cached trip with its data age growing (*Reliability and graceful degradation*), and no alert comes.
 
@@ -308,7 +308,7 @@ Waiting on `fetch()` is not CPU time, so of a refresh or a search only reading t
 
 Leg projections and track sections would multiply these, and stay off (*What one monitored trip costs*).
 
-The parser is #70's choice, not decided here: saxes 6.0.0, a strict streaming parser in plain JavaScript (Workers have no `DOMParser`), fed the answer a chunk at a time, capped at 4 MB (`OJP_MAX_RESPONSE_BYTES`), and skipping the subtrees nothing reads ([`development.md`](development.md)). #70 measured it on the owner's Mac on the platform's recorded answers: 0.35 ms for 74 KB and 1.1 ms for 244 KB warm, 3.5 ms for a first parse. Cloudflare's machines are slower than the Mac, and the compaction and the store come on top, so these are a lower bound.
+The parser is #70's choice, not decided here: saxes 6.0.0, a strict streaming parser in plain JavaScript (Workers have no `DOMParser`), fed the answer a chunk at a time, capped at 4 MB (`OJP_MAX_RESPONSE_BYTES`), and skipping the subtrees nothing reads ([`development.md`](development.md)). #70 measured it on the owner's Mac on answers written by hand in the platform's shape (`backend/test/recorded/`): 0.35 ms for 74 KB and 1.1 ms for 244 KB warm, 3.5 ms for a first parse. Cloudflare's machines are slower than the Mac, and the compaction and the store come on top, so these are a lower bound.
 
 | Work | Free (10 ms) | Paid (30 s) |
 |:--|:--|:--|
@@ -340,7 +340,7 @@ Every object is SQLite-backed: `User`, `Pairings`, a monitor for each active tri
 
 ### Push
 
-The backend sends the alerts (*Communication paths*) through two channels. Both work in a Worker with its Web Crypto, which has ECDSA and ECDH on P-256, HKDF, AES-GCM and RSASSA-PKCS1-v1_5, so no native module is needed. Each push is one subrequest: 50 an invocation on Free.
+The backend sends the alerts (*Communication paths*) through two channels. Both work in a Worker with its Web Crypto, which has ECDSA and ECDH on P-256, HKDF, AES-GCM and RSASSA-PKCS1-v1_5, so no native module is needed. Each push is one subrequest, and an Android push one more at most hourly, for its token: 50 an invocation on Free.
 
 - **The web app**: Web Push (RFC 8030). The Worker identifies itself with VAPID (RFC 8292), an ES256 JWT (ECDSA on P-256) signed for the origin of each push service, and encrypts the payload in the `aes128gcm` content coding (RFC 8291): ECDH on P-256 against the subscription's `p256dh` key, HKDF with its `auth` secret, then AES-128-GCM. The backend keeps one VAPID key pair, its private key a Worker secret, and each subscription (`endpoint`, `p256dh`, `auth`) in its user's `User` object. On iPhones, browser push reaches only a web app added to the home screen.
 - **The Android app**: Firebase Cloud Messaging's HTTP v1 API. The Worker mints an OAuth access token from a service-account key (an RS256 JWT, RSASSA-PKCS1-v1_5) and reuses it for the hour it lives. The service-account key is another Worker secret.
@@ -354,11 +354,11 @@ A Durable Object can be created in a jurisdiction, from a subnamespace: `env.USE
 - **What it covers**: the objects and their SQLite storage, so the profile, devices and push subscriptions in `User`, the trip timelines in the monitors, the pairing codes and the budget.
 - **What it does not**:
   - The Worker in front, which runs in the data centre nearest the caller (for Swiss users, mostly in Switzerland). Workers "may still access Durable Objects constrained to a jurisdiction from anywhere in the world".
-  - Workers Logs and analytics. And each `DurableObjectId` "will be logged outside of the specified jurisdiction for billing and debugging purposes". So the logs carry no trip or personal data, with a jurisdiction or without one (*Security and privacy*).
+  - Each `DurableObjectId`, which "will be logged outside of the specified jurisdiction for billing and debugging purposes". Workers Logs and analytics are not mentioned, so they are taken as not covered either (an inference, not the page's words). So the logs carry no trip or personal data, with a jurisdiction or without one (*Security and privacy*).
   - KV, which holds no user data (station names, formation).
   - The push services (*Push*).
 - **Without it**, an object is created near the first request for it: for Swiss users almost always in Europe, but not guaranteed, a trip created abroad for one. A `locationHint` such as `weur` is "a best effort and not a guarantee".
-- **Ids depend on it.** The same name gives one id inside a jurisdiction and another outside it, and objects "do not currently change locations after they are created". The backend names its objects (`idFromName(userId)` and `idFromName("pairings")` in `backend/src/api.ts`), so moving to `eu` later means migrating every object's data, or every user pairing again. **It is decided before 0.1.0 has users** ([`decisions.md`](decisions.md)); adopting it is then a change where each binding's ids are made.
+- **Ids depend on it.** The same name gives one id inside a jurisdiction and another outside it, and objects "do not currently change locations after they are created". The backend names its objects (`idFromName(userId)` and `idFromName("pairings")` in `backend/src/api.ts`), so moving to `eu` later means migrating every `User` object (the trip monitors, `Pairings` and the budget hold minutes or hours of state, and can be left to end or start over), or every user pairing again. **It is decided before 0.1.0 has users** ([`decisions.md`](decisions.md)); adopting it is then a change to `users()` and `pairings()` in `backend/src/api.ts`, and to wherever the monitors' and the budget's ids are made.
 - **Cost**: neither the Durable Objects pricing page nor the Workers pricing page mentions a surcharge, and neither they nor the data location page say whether a jurisdiction is available on the Free plan. Checked at the first deploy. Between Switzerland and an EU data centre, the latency added is a few milliseconds at most (estimated, not measured).
 - **The FADP** (for the owner, not legal advice): personal data may go abroad to the states the Federal Council lists as adequate (Annex 1 of the Data Protection Ordinance), or elsewhere with safeguards such as data protection clauses. The EU states are on the list. The USA has been since 15 September 2024, for organisations certified under the Swiss-US Data Privacy Framework, which Cloudflare states it is (to be checked on the framework's list). So the jurisdiction is not what makes the backend lawful, but it lets the privacy notice say "stored in the EU" without conditions, with what it does not cover said beside it.
 
@@ -367,7 +367,7 @@ A Durable Object can be created in a jurisdiction, from a subnamespace: `env.USE
 Per user a day, with the design as it stands:
 
 - two direct trips of 30 minutes, refreshed at the adaptive interval: about 83 refreshes (*The refresh interval*), each an alarm and a call to the budget;
-- the watch app open for 45 minutes of each trip, fetching every 30 s: 180 requests;
+- the watch app open for 45 minutes around each trip (the 15 before its departure and the 30 of the ride), fetching every 30 s: 180 requests;
 - the face, every 5 minutes all day: 288 requests;
 - the web app: about 20 requests.
 
@@ -378,18 +378,18 @@ That is about 490 Worker requests a day, of which the face makes 288. A month is
 | Worker requests | about 14,700 | about 14.7 million |
 | Durable Object requests: two a Worker request (the `User` that authorises it, the object it reads), two a refresh (the alarm, the budget) | about 34,000 | about 34 million |
 | Rows written: a token counter a request, a `lastSeenAt` at most once a minute, and a timeline, an alarm and a budget count a refresh | about 34,000 | about 34 million |
-| Durable Object duration: about 1 s a refresh waiting on OJP, about 50 ms a read | about 17 GB-s a day | about 510,000 GB-s |
+| Durable Object duration: about 1 s a refresh waiting on OJP, about 50 ms a read | about 510 GB-s (17 a day) | about 510,000 GB-s |
 | Worker CPU, at about 1.5 ms a request (not measured) | about 22,000 ms | about 22 million ms |
 | **Workers Free** | **$0**: about 1.2 % of the tightest daily limit | **Not possible**: about 490,000 Worker requests a day against 100,000 |
 | **Workers Paid** | **$5**, the minimum | **about $13**: $5, Worker requests $1.40, Durable Object requests $5.00, duration $1.40; CPU, rows read and written, and storage within what is included |
 
 - **The face's polling** is the largest share: polling only around trips (from the monitor's start, 60 minutes before the first departure, to the arrival) cuts its 288 requests to about 36, and the day's 490 to about 240. At 1,000 users the Worker requests then fall within the 10 million included, and Paid comes to about $8. How often the face fetches is #60's, and the choice is open for the owner ([`decisions.md`](decisions.md)).
-- **Duration is the uncertain line.** If objects did not hibernate (a timer left set, say), each request would hold its object for 70 to 140 s: about 6,000 GB-s a user a day. One user would still fit Free's 13,000 and Paid's included 400,000 a month, but 1,000 users would cost about $2,000 a month. Measured with one user first (*CPU against the OJP answers*, item 3).
+- **Duration is the uncertain line.** If objects did not hibernate (a timer left set, say), each request would hold its object for 70 to 140 s: about 6,000 GB-s a user a day. One user would still fit Free's 13,000 and Paid's included 400,000 a month, but 1,000 users would cost over $2,000 a month (about $2,250). Measured with one user first (*CPU against the OJP answers*, item 3).
 - **For 1,000 users, Cloudflare is not the cost**: the open data is. The free OJP key carries about 130 users at the adaptive interval (*The refresh interval*).
 
 ### The plan
 
-Free carries one user by volume, under 2 % of each daily limit. Against it: 10 ms of CPU is close for a search on a first parse and too little for SIRI-SX; a Free limit, once reached, fails until 01:00 or 02:00 Swiss time, in the middle of a trip day; and whether the EU jurisdiction works on Free is not documented. **Recommended: develop on Free, and run the deployment the owner rides with on Workers Paid, $5 a month, from 0.1.0.** It is open for the owner ([`decisions.md`](decisions.md)).
+Free carries one user by volume, under 2 % of each daily limit. Against it: 10 ms of CPU is close for a search on a first parse, and likely too little for SIRI-SX if its feed is megabytes (not polled in 0.1.0); a Free limit, once reached, fails until 01:00 or 02:00 Swiss time, in the middle of a trip day; and whether the EU jurisdiction works on Free is not documented. **Recommended: develop on Free, and run the deployment the owner rides with on Workers Paid, $5 a month, from 0.1.0.** It is open for the owner ([`decisions.md`](decisions.md)).
 
 The design needs no change for Paid. Whatever the plan, it holds to these:
 
@@ -408,7 +408,7 @@ The system's secrets are the backend's: the open data API keys and the push cred
 - **Identity without accounts**: the watch app shows a six-character pairing code; the companion enters it; the backend issues one bearer token per device. The watch collects its own token with a claim secret it got with the code, so the code alone, seen over someone's shoulder, never yields the watch's token. The backend stores only each token's hash. Revoking a device deletes its token. The flow and the endpoints are in [`api.md`](api.md); how the watch face pairs is open (#61).
 - **Transport**: HTTPS only. Every request carries its token in the `Authorization` header, never in the URL, because URLs end up in logs.
 - **Abuse limits**: per-token rate limits in the Worker cap what a leaked token costs the backend; the API key's quota is protected by the caching rule and the backend-wide budget (*Open data: limits, refresh and caching*); pairing is limited per client address and, for wrong codes, globally ([`api.md`](api.md), *Rate limits*).
-- **Data minimisation**: trips are deleted after arrival plus a grace period; no location history is stored anywhere; logs hold no coordinates, and no trip or personal data, since Cloudflare's logs are kept outside any jurisdiction (*The EU jurisdiction*); push payloads carry no route (*Push*).
+- **Data minimisation**: trips are deleted after arrival plus a grace period; no location history is stored anywhere; logs hold no coordinates, and no trip or personal data, since Cloudflare's logs are not covered by a jurisdiction and each object's id is logged outside it (*The EU jurisdiction*); push payloads carry no route (*Push*).
 - **Tickets**: never sent to the backend. The Android app extracts the QR payload from the ticket PDF and sends it to the watch over the Mobile SDK link; the watch stores the payload, never an image, and draws the code itself ([`ticket-qr.md`](ticket-qr.md)).
 - **Swiss law**: travel patterns are personal data under the Swiss Federal Act on Data Protection (FADP), so a hosted public version needs a privacy notice stating what is kept, for how long and where. Where depends on the EU jurisdiction, which is open for the owner (*The EU jurisdiction*).
 
