@@ -99,6 +99,7 @@ One workflow, [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), runs on
 
 | Job | Runs on | What |
 |:--|:--|:--|
+| `changes` | Linux runner | whether a pull request changes more than documentation (below) |
 | `contract` | Linux runner, Node.js of `.nvmrc` | `npm ci` and `npm run check-contract` in `tools/` |
 | `version` | Linux runner | `tools/test-check-version.sh`, then `tools/check-version.sh` |
 | `backend` | Linux runner, Node.js of `.nvmrc` | `npm ci`, `npm run lint`, `npm run build`, `npm test` in `backend/`; Wrangler's banner and metrics off, nothing deployed |
@@ -107,7 +108,8 @@ One workflow, [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), runs on
 | `watch-app tests (<product>)` | Linux, in the tester image, under a virtual display | `make test`, one job per product of the manifest; the fenix 7X joins with it ([`decisions.md`](decisions.md), 2026-12-18) |
 | not in CI | | the simulator's window, sideloading, the signed store bundle, the backend's deploy and its Cloudflare credentials, anything that needs the API key |
 
+- **Documentation alone**: a pull request whose every changed file is under `docs/` or a `*.md` at the top runs `contract` and `version` only, since its code is the base's, which the push that moved the base built and tested; `contract` still runs, as it reads `docs/trip-timeline.md`. A push to `main` or `dev-*` runs everything. An empty diff counts as code.
 - **A later tier joins with its scaffold**, in its own pull request: the web app (#18) by adding `web` to the npm tiers' matrix, which runs the same four commands in `web/`; the watch face by the watch-app jobs again for `watch/face`; the Android app by a job running `./gradlew assembleDebug` and `./gradlew test` on the runner.
-- **The tester image** is pinned by digest, the tag in a comment beside it; the watch jobs pin the same one and are bumped together. The image is a private package, so the repository needs read access to it, granted once in the package's settings (*Manage Actions access*); without it the pull fails with `403 Forbidden`.
+- **The tester image** is pinned by digest, the tag in a comment beside it; the watch jobs pin the same one and are bumped together. It carries every tool the jobs use, so they install nothing: each checks that its tools are there and names a missing one. The image is a private package, so the repository needs read access to it, granted once in the package's settings (*Manage Actions access*); without it the pull fails with `403 Forbidden`.
 - **A fork's pull request** runs the jobs on the runner only: it cannot pull the private image, so the watch jobs are skipped for it.
 - **Actions** are pinned to commit SHAs, the release in a comment beside each.

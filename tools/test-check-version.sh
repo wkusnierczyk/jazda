@@ -134,9 +134,32 @@ printf 'android {\n    defaultConfig {\n        versionCode = 10203\n        ver
   > "$dir/android/app/build.gradle.kts"
 expect pass "a nested block comment in Kotlin hides what it holds"
 tree 1.2.3; android 1.2.3 10203
-printf 'android {\n    defaultConfig {\n        val url = "https://example.org/*"\n        versionCode = 10204\n        val end = "*/"\n    }\n}\n' \
+printf 'android {\n    defaultConfig {\n        val glob = "src/*"\n        versionCode = 10204\n        val end = "*/"\n    }\n}\n' \
   >> "$dir/android/app/build.gradle.kts"
 expect fail "a comment marker inside a string is text"
+
+tree 1.2.3; android 1.2.3 10203
+printf 'android {\n    defaultConfig {\n        versionCode 10203\n        versionName "1.2.3"\n        /* a /* b */\n        versionCode 10204\n        */\n    }\n}\n' \
+  > "$dir/android/app/build.gradle"
+rm "$dir/android/app/build.gradle.kts"
+expect fail "a block comment in Groovy does not nest"
+tree 1.2.3; android 1.2.3 10203
+printf 'android {\n    productFlavors {\n        create("demo") { versionCode = 99 }\n    }\n}\n' >> "$dir/android/app/build.gradle.kts"
+expect fail "a versionCode inside a block on the same line"
+tree 1.2.3; android 1.2.3 10203
+printf 'android {\n    defaultConfig {\n        minSdk = 26; versionName = "9.9.9"\n    }\n}\n' >> "$dir/android/app/build.gradle.kts"
+expect fail "a versionName after a semicolon"
+tree 1.2.3; android 1.2.3 10203
+printf 'android.defaultConfig.versionCode = 10204\n' >> "$dir/android/app/build.gradle.kts"
+expect fail "a versionCode behind a dot"
+tree 1.2.3; android 1.2.3 10203
+printf 'val note = "versionCode 1, versionName x"\n' >> "$dir/android/app/build.gradle.kts"
+expect pass "the fields' names inside a string are text"
+tree 1.2.3; mkdir -p "$dir/android/my app"; android 1.2.3 10203
+mv "$dir/android/app/build.gradle.kts" "$dir/android/my app/build.gradle.kts"
+expect pass "a Gradle build in a directory with a space"
+sed -i.bak 's/10203/10204/' "$dir/android/my app/build.gradle.kts"
+expect fail "a Gradle build in a directory with a space, out of step"
 
 tree 9999.0.0; expect pass "MAJOR at 9999"
 tree 10000.0.0; expect fail "MAJOR at 10000"

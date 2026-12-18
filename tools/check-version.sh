@@ -60,23 +60,28 @@ try:
         # Comments go first, so a field commented out is not read, scanned as the compilers do: a
         # comment marker inside a string is text, a // ends at the line's end, and a /* */ nests
         # in Kotlin (.kts) and not in Groovy. Each comment leaves a space, or its newlines, so the
-        # lines stay apart. Then each field must be a literal, alone on its line (versionName "x"
-        # or 'x', versionName = "x", versionCode 1, with or without a ;): an expression is
-        # reported, not half read.
+        # lines stay apart. Beside the code, a copy with every string's contents blanked tells a
+        # field's name in code from the same word in a string. Then each field in code must be a
+        # literal, alone on its line (versionName "x" or 'x', versionName = "x", versionCode 1,
+        # with or without a ;): one elsewhere on a line (a flavour's block, after a ;, behind a
+        # dot) or with an expression is reported, never skipped and never half read.
         nests = path.endswith(".kts")
-        out, i, n = [], 0, len(text)
+        out, blank, i, n = [], [], 0, len(text)
+        def keep(piece, string=False):
+            out.append(piece)
+            blank.append(re.sub(r"[^\n]", " ", piece) if string else piece)
         while i < n:
             c = text[i]
             if text.startswith('"""', i):
                 j = text.find('"""', i + 3)
                 j = n if j < 0 else j + 3
-                out.append(text[i:j]); i = j
+                keep(text[i:j], string=True); i = j
             elif c in "\"'":
                 j = i + 1
                 while j < n and text[j] != c and text[j] != "\n":
                     j += 2 if text[j] == "\\" else 1
                 j = min(j + 1, n)
-                out.append(text[i:j]); i = j
+                keep(text[i:j], string=True); i = j
             elif text.startswith("//", i):
                 j = text.find("\n", i)
                 i = n if j < 0 else j
@@ -89,12 +94,18 @@ try:
                         depth -= 1; j += 2
                     else:
                         j += 1
-                out.append(" " + "\n" * text.count("\n", i, j)); i = j
+                keep(" " + "\n" * text.count("\n", i, j)); i = j
             else:
-                out.append(c); i += 1
-        for line in "".join(out).splitlines():
+                keep(c); i += 1
+        for line, bare in zip("".join(out).split("\n"), "".join(blank).split("\n")):
+            names = re.findall(r"\b(versionName|versionCode)\b", bare)
+            if not names:
+                continue
             m = re.match(r"\s*(versionName|versionCode)\b(.*)$", line)
-            if not m:
+            if len(names) > 1 or not re.match(r"\s*(versionName|versionCode)\b", bare):
+                for field in names:
+                    kind_out = "name" if field == "versionName" else "code"
+                    print(f"{kind_out} ! {field} is not alone on its line: {line.strip()}")
                 continue
             field, rest = m.group(1), m.group(2)
             literal = r"""(?:"([^"\\$]*)"|'([^'\\$]*)')""" if field == "versionName" else r"(0|[1-9][0-9]*)()"
@@ -177,10 +188,13 @@ done
 
 # 4. The Android app: versionName and versionCode in its Gradle builds.
 if [ -d android ]; then
-  builds=$(find android -name 'build.gradle' -o -name 'build.gradle.kts' | sort)
+  # One path per line, read whole, so a path with a space stays one path. A here-document, not a
+  # pipe, so the loop runs in this shell and its counts and status survive it.
+  builds=$(find android \( -name 'build.gradle' -o -name 'build.gradle.kts' \) -type f | sort)
   names=0
   codes=0
-  for b in $builds; do
+  while IFS= read -r b; do
+    [ -n "$b" ] || continue
     fields=$(read_field gradle "$b")
     case $fields in "! "*) fail "$b: ${fields#! }"; continue ;; esac
     while read -r kind value; do
@@ -195,7 +209,9 @@ if [ -d android ]; then
     done <<EOF
 $fields
 EOF
-  done
+  done <<EOF
+$builds
+EOF
   [ $names -gt 0 ] || fail "android: no versionName in a Gradle build"
   [ $codes -gt 0 ] || fail "android: no versionCode in a Gradle build"
 fi
