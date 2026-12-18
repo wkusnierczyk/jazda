@@ -2,9 +2,10 @@ import Toybox.Application;
 import Toybox.Lang;
 import Toybox.WatchUi;
 
-// The watch app (#16): a placeholder home screen, the name and the version, until the trip pages
-// (#25). Its one setting, debug information, is changed on the watch from the menu the MENU button
-// opens (HomeDelegate.onMenu), and on the phone.
+// The watch app (#16): it pairs with the backend and fetches the active trip while open (#24, Link and
+// Fetcher), on a placeholder home screen until the trip pages (#25). Its one setting, debug
+// information, is changed on the watch from the menu the MENU button opens (HomeDelegate.onMenu), and
+// on the phone.
 class JazdaApp extends Application.AppBase {
 
     function initialize() {

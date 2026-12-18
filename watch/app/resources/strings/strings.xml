@@ -6,6 +6,27 @@
          stamp stays until make clean, so a build outside make shows the last make build's. -->
     <string id="AppVersion">Unknown</string>
     <string id="AppCommit">Unknown</string>
+    <!-- The backend's address, which the stamp's (the Makefile's BACKEND_URL) replaces. -->
+    <string id="Backend">https://jazda.app</string>
+
+    <!-- The placeholder screen until the trip pages (#25): pairing, the status line, the trip's
+         essentials. $1$ and $2$ are filled in by the app. -->
+    <string id="Pair">Pair with code</string>
+    <string id="PairAgain">Pair again with code</string>
+    <string id="NoCode">------</string>
+    <string id="PairedWith">Paired with $1$</string>
+    <string id="StatusOffline">Offline</string>
+    <string id="StatusFailing">No answer ($1$)</string>
+    <string id="StatusLoading">Loading the trip</string>
+    <string id="StatusGettingCode">Getting a code</string>
+    <string id="StatusWaiting">Enter it in the web app</string>
+    <string id="StatusNoTrip">No active trip</string>
+    <string id="StatusOutdated">Update the app</string>
+    <string id="TripLine">$1$ to $2$</string>
+    <string id="TripPlatform">$1$ pl $2$</string>
+    <string id="TripChange">1 change</string>
+    <string id="TripChanges">$1$ changes</string>
+    <string id="Age">Data $1$ min old</string>
 
     <!-- The settings, on the phone (resources/settings) and on the watch (source/SettingsMenu.mc),
          each under one name in both. -->

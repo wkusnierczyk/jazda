@@ -1,0 +1,38 @@
+# Watch app
+
+What the watch app does today, and where in `watch/app/` it does it. Its design is in [`architecture.md`](architecture.md), *The watch's fetches and the data's age*, and the backend it talks to in [`api.md`](api.md); how it builds and tests is in [`development.md`](development.md), *The watch tiers*. The screen is a placeholder until the trip pages from the UX mock (#25).
+
+## Pairing
+
+On its first launch the app asks the backend for a pairing code and shows it under *Pair with code*; the status line says *Enter it in the web app*. Once a companion has submitted the code, the app collects its own token and shows the active trip. It polls for the token every `pollSeconds` the backend gives (5 s, kept between 5 and 60), never with two polls in flight ([`api.md`](api.md), *Pairing*).
+
+- **A code expires** after 5 minutes unredeemed: the next poll is answered `404`, and the app asks for a new code and shows it.
+- **Closing the app while a code is shown** keeps the code and its claim secret, so opening it again within the claim window resumes the same pairing; an expired one gets a new code.
+- **A token the backend no longer accepts** (`401`, the watch revoked from a companion) is forgotten at once, and the app asks for a new code, under *Pair again with code*.
+
+The token, the device id, and while pairing the code and its claim secret are small stored values (`source/Store.mc`; [`architecture.md`](architecture.md), *On the watch: small values*). The trip itself is held in memory only, until #26 stores it.
+
+## Fetching the active trip
+
+While the app is open it reads `GET /api/trips/active`, one request at a time, each timed from the answer before (`source/Cadence.mc`, `source/Session.mc`):
+
+- at launch, and at once after pairing;
+- after an answer, at `refreshAt` plus 15 s, but no sooner than 30 s and no later than 5 minutes after it; without `refreshAt` (no active trip, a trip that has arrived), 5 minutes after it;
+- after a failure, 30 s, then 60, 120 and 240 s for each further failure in a row, then every 5 minutes; a `429` starts at 60 s. Every status but `200` and `401` is a failure, the system's own negative codes and `Communications.UNKNOWN_ERROR` (0) included, and so is a `200` whose body is not the read's answer or whose timeline is not one the app can read;
+- never while `System.getDeviceSettings().connectionAvailable` is false, which it reads every 30 s and before each request; the request due goes at the first reading that is true.
+
+Closing the app stops its requests. The timeline is checked before anything reads it (`source/Trip.mc`): every field the app reads must be there and of its type, or the answer is a failure. A timeline of a format version the app does not know shows no trip, and *Update the app*.
+
+## The screen
+
+| State | What it shows |
+|:--|:--|
+| Unpaired | *Pair with code* and the code; `------` until the backend has given one |
+| Paired, a trip | The first ride's line and direction; its expected departure, boarding stop and platform; the last ride's expected arrival and alighting stop; the number of changes; the data's age in minutes, from `fetchedAt` |
+| Paired, no trip | *Jazda*, and after a pairing in this session, *Paired with* the companion's label |
+
+Under it, the status line, when there is something to say: *Offline*, *No answer (code)* after a failure (the code is the HTTP status, or the system's negative code), *Loading the trip*, *Getting a code*, *Enter it in the web app*, *No active trip*, *Update the app*. Then the version, and with *Debug info* on, the commit.
+
+## Its log
+
+A sideloaded build writes a line to `GARMIN/Apps/LOGS/Jazda.TXT` (created by `make sideload`) for each request it sends and each answer: the time, the status code, the status line's state, the seconds to the next request, and while pairing the code shown. Never the token, the claim secret or the trip.
