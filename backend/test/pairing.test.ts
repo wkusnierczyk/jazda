@@ -1,0 +1,320 @@
+import { env } from "cloudflare:workers";
+import { reset, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  CLAIM_WINDOW_MS,
+  CODE_TTL_MS,
+  PAIRING_CREATE_LIMIT,
+  PAIRING_REDEEM_FAILURE_LIMIT,
+  PAIRING_REDEEM_LIMIT,
+} from "../src/config";
+import type { Pairings } from "../src/pairings";
+import {
+  call,
+  claim,
+  postRaw,
+  type Claimed,
+  createPairing,
+  freshAddress,
+  listDevices,
+  pairNewUser,
+  redeem,
+  type Redeemed,
+} from "./helpers";
+
+const start = new Date("2026-03-02T07:30:00Z");
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(start);
+});
+
+afterEach(async () => {
+  vi.useRealTimers();
+  await reset();
+});
+
+function pairingsObject(): DurableObjectStub<Pairings> {
+  return env.PAIRINGS.get(env.PAIRINGS.idFromName("pairings"));
+}
+
+describe("POST /api/pairings", () => {
+  it("gives the watch a code, a claim secret and the code's expiry", async () => {
+    const pairing = await createPairing();
+    expect(pairing.code).toMatch(/^[23456789ABCDEFGHJKMNPQRSTVWXYZ]{6}$/);
+    expect(pairing.claimSecret).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(pairing.expiresAt).toBe(new Date(start.getTime() + CODE_TTL_MS).toISOString());
+    expect(pairing.pollSeconds).toBe(5);
+  });
+
+  it("gives a different code each time", async () => {
+    const address = freshAddress();
+    const codes = new Set<string>();
+    for (let i = 0; i < PAIRING_CREATE_LIMIT.requests; i++) {
+      codes.add((await createPairing(address)).code);
+    }
+    expect(codes.size).toBe(PAIRING_CREATE_LIMIT.requests);
+  });
+
+  it("pairs only the watch app", async () => {
+    for (const body of [{}, { kind: "web-app" }, { kind: "watch-face" }]) {
+      const response = await call("/api/pairings", { body });
+      expect(response.status).toBe(400);
+    }
+  });
+
+  it("refuses a label that is empty, too long or not printable", async () => {
+    for (const label of ["  ", "x".repeat(41), "Sample\nwatch", 7]) {
+      const response = await call("/api/pairings", { body: { kind: "watch-app", label } });
+      expect(response.status).toBe(400);
+    }
+  });
+
+  it("refuses a body that is not a JSON object, or too large", async () => {
+    const address = freshAddress();
+    const notJson = await postRaw("/api/pairings", "not json", address);
+    expect(notJson.status).toBe(400);
+    const array = await postRaw("/api/pairings", "[]", address);
+    expect(array.status).toBe(400);
+    const large = await postRaw(
+      "/api/pairings",
+      JSON.stringify({ kind: "watch-app", label: "x".repeat(2000) }),
+      address,
+    );
+    expect(large.status).toBe(413);
+  });
+
+  it("is rate-limited per address", async () => {
+    const address = freshAddress();
+    for (let i = 0; i < PAIRING_CREATE_LIMIT.requests; i++) await createPairing(address);
+    const refused = await call("/api/pairings", { body: { kind: "watch-app" }, address });
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get("retry-after"))).toBe(PAIRING_CREATE_LIMIT.windowMs / 1000);
+    // Another address is not held up.
+    await createPairing();
+    // The window ends.
+    vi.setSystemTime(start.getTime() + PAIRING_CREATE_LIMIT.windowMs);
+    await createPairing(address);
+  });
+
+  it("answers only POST", async () => {
+    const response = await call("/api/pairings");
+    expect(response.status).toBe(405);
+    expect(response.headers.get("allow")).toBe("POST");
+  });
+});
+
+describe("the claim flow", () => {
+  it("is pending until the companion redeems the code", async () => {
+    const pairing = await createPairing();
+    const response = await claim(pairing.claimSecret);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      status: "pending",
+      expiresAt: pairing.expiresAt,
+      pollSeconds: 5,
+    });
+  });
+
+  it("gives the companion its own token and the watch another, each only to its holder", async () => {
+    const pairing = await createPairing();
+    const redeemed = await redeem(pairing.code);
+    expect(redeemed.status).toBe(201);
+    const companion: Redeemed = await redeemed.json();
+    expect(companion.watch).toMatchObject({ kind: "watch-app", label: "Sample watch" });
+    expect(companion.watch.id).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(companion.device).toMatchObject({ kind: "web-app", label: "Sample laptop" });
+    expect(companion.token).toMatch(/^jz1\./);
+
+    vi.setSystemTime(start.getTime() + 5000);
+    const claimed = await claim(pairing.claimSecret);
+    expect(claimed.status).toBe(200);
+    const watch: Claimed = await claimed.json();
+    expect(watch.status).toBe("paired");
+    expect(watch.device).toMatchObject({ id: companion.watch.id, kind: "watch-app" });
+    expect(watch.pairedWith).toBe("Sample laptop");
+    expect(watch.token).not.toBe(companion.token);
+    // Both tokens name the same user, and nothing the companion got is the watch's token.
+    expect(watch.token.split(".")[1]).toBe(companion.token?.split(".")[1]);
+    expect(JSON.stringify(companion)).not.toContain(watch.token.split(".")[2]);
+
+    const fromWatch = await listDevices(watch.token);
+    expect(fromWatch.map((device) => [device.kind, device.current])).toEqual([
+      ["web-app", false],
+      ["watch-app", true],
+    ]);
+  });
+
+  it("does not let a code seen over the shoulder take the watch's token", async () => {
+    const pairing = await createPairing();
+    // Someone who saw the code redeems it first. They get a companion token
+    // of their own, and nothing that lets them act as the watch.
+    const onlooker: Redeemed = await (await redeem(pairing.code)).json();
+    expect(onlooker.token).toBeDefined();
+    // The code cannot be turned into a claim: the claim wants the secret,
+    // which only the watch has.
+    const asSecret = await claim(pairing.code);
+    expect(asSecret.status).toBe(400);
+    const guessed = await claim("A".repeat(43));
+    expect(guessed.status).toBe(404);
+    // The owner's own redemption fails, which tells them something is wrong.
+    const owner = await redeem(pairing.code);
+    expect(owner.status).toBe(404);
+    // And the watch shows whose companion it joined.
+    const watch: Claimed = await (await claim(pairing.claimSecret)).json();
+    expect(watch.pairedWith).toBe("Sample laptop");
+  });
+
+  it("accepts a code typed in lower case with a hyphen", async () => {
+    const pairing = await createPairing();
+    const typed = `${pairing.code.slice(0, 3)}-${pairing.code.slice(3)}`.toLowerCase();
+    expect((await redeem(typed)).status).toBe(201);
+  });
+
+  it("refuses a malformed code without looking it up", async () => {
+    const response = await redeem("K7M3Q0");
+    expect(response.status).toBe(400);
+  });
+
+  it("uses a code once", async () => {
+    const pairing = await createPairing();
+    expect((await redeem(pairing.code)).status).toBe(201);
+    const again = await redeem(pairing.code);
+    expect(again.status).toBe(404);
+  });
+
+  it("refuses a code after its expiry", async () => {
+    const pairing = await createPairing();
+    vi.setSystemTime(start.getTime() + CODE_TTL_MS - 1);
+    const live = await createPairing();
+    vi.setSystemTime(start.getTime() + CODE_TTL_MS);
+    expect((await redeem(pairing.code)).status).toBe(404);
+    expect((await claim(pairing.claimSecret)).status).toBe(404);
+    expect((await redeem(live.code)).status).toBe(201);
+  });
+
+  it("lets the watch claim within the window after redemption, not after", async () => {
+    const early = await createPairing();
+    const late = await createPairing();
+    vi.setSystemTime(start.getTime() + CODE_TTL_MS - 1000);
+    await redeem(early.code);
+    await redeem(late.code);
+    // Past the code's own expiry, inside the claim window.
+    vi.setSystemTime(start.getTime() + CODE_TTL_MS + 1000);
+    expect((await claim(early.claimSecret)).status).toBe(200);
+    vi.setSystemTime(start.getTime() + CODE_TTL_MS - 1000 + CLAIM_WINDOW_MS);
+    expect((await claim(late.claimSecret)).status).toBe(404);
+  });
+
+  it("answers a repeated claim with a new token and retires the one before", async () => {
+    const pairing = await createPairing();
+    await redeem(pairing.code);
+    const first: Claimed = await (await claim(pairing.claimSecret)).json();
+    // The first answer is lost on the way to the watch; it asks again.
+    const second: Claimed = await (await claim(pairing.claimSecret)).json();
+    expect(second.device.id).toBe(first.device.id);
+    expect(second.token).not.toBe(first.token);
+    expect((await call("/api/devices", { token: first.token })).status).toBe(401);
+    const devices = await listDevices(second.token);
+    expect(devices.filter((device) => device.kind === "watch-app")).toHaveLength(1);
+  });
+
+  it("does not bring back a watch revoked before its repeated claim", async () => {
+    const pairing = await createPairing();
+    const companion: Redeemed = await (await redeem(pairing.code)).json();
+    const watch: Claimed = await (await claim(pairing.claimSecret)).json();
+    const revoked = await call(`/api/devices/${watch.device.id}`, {
+      method: "DELETE",
+      token: companion.token ?? "",
+    });
+    expect(revoked.status).toBe(204);
+    expect((await claim(pairing.claimSecret)).status).toBe(404);
+  });
+
+  it("adds the watch to the user of a companion that has a token", async () => {
+    const { companion } = await pairNewUser();
+    const pairing = await createPairing();
+    const redeemed = await redeem(pairing.code, companion.token);
+    expect(redeemed.status).toBe(200);
+    const body: Redeemed = await redeemed.json();
+    expect(body.token).toBeUndefined();
+    expect(body.device).toBeUndefined();
+    const watch: Claimed = await (await claim(pairing.claimSecret)).json();
+    expect(watch.token.split(".")[1]).toBe(companion.token.split(".")[1]);
+    const devices = await listDevices(companion.token);
+    expect(devices.map((device) => device.kind).sort()).toEqual([
+      "watch-app",
+      "watch-app",
+      "web-app",
+    ]);
+  });
+
+  it("refuses a redemption with a bad token rather than start a new user", async () => {
+    const pairing = await createPairing();
+    const response = await redeem(pairing.code, "jz1.not-a-token");
+    expect(response.status).toBe(401);
+    expect((await redeem(pairing.code)).status).toBe(201);
+  });
+
+  it("refuses a redemption by a watch", async () => {
+    const { watch } = await pairNewUser();
+    const pairing = await createPairing();
+    expect((await redeem(pairing.code, watch.token)).status).toBe(403);
+  });
+
+  it("refuses a malformed claim secret", async () => {
+    expect((await claim("short")).status).toBe(400);
+    expect((await call("/api/pairings/claim", { body: {} })).status).toBe(400);
+  });
+});
+
+describe("redemption limits", () => {
+  it("count every attempt per address", async () => {
+    const pairing = await createPairing();
+    const address = freshAddress();
+    for (let i = 0; i < PAIRING_REDEEM_LIMIT.requests; i++) {
+      const wrong = await call("/api/pairings/redeem", { body: { code: "222222" }, address });
+      expect(wrong.status).toBe(404);
+    }
+    const refused = await call("/api/pairings/redeem", { body: { code: pairing.code }, address });
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("retry-after")).toBe(String(PAIRING_REDEEM_LIMIT.windowMs / 1000));
+    // The right code from elsewhere still works.
+    expect((await redeem(pairing.code)).status).toBe(201);
+  });
+
+  it("stop every redemption once wrong codes from all addresses reach the global limit", async () => {
+    const pairing = await createPairing();
+    const now = start.getTime();
+    await runInDurableObject(pairingsObject(), async (instance) => {
+      for (let i = 0; i < PAIRING_REDEEM_FAILURE_LIMIT.requests; i++) {
+        const result = await instance.redeem("222222", "sample-user", "", freshAddress(), now);
+        expect(result.status).toBe("not-found");
+      }
+    });
+    const refused = await redeem(pairing.code);
+    expect(refused.status).toBe(429);
+    vi.setSystemTime(now + PAIRING_REDEEM_FAILURE_LIMIT.windowMs);
+    // The code itself expired meanwhile; a new one goes through.
+    const next = await createPairing();
+    expect((await redeem(next.code)).status).toBe(201);
+  });
+});
+
+describe("cleanup", () => {
+  it("deletes ended pairings and counters at the alarm", async () => {
+    const stub = pairingsObject();
+    const pairing = await createPairing();
+    await redeem(pairing.code);
+    const count = (): Promise<number[]> =>
+      runInDurableObject(stub, (_instance, state) => [
+        state.storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM pairings").one().n,
+        state.storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM rate_limits").one().n,
+      ]);
+    expect(await count()).toEqual([1, 2]);
+    vi.useRealTimers();
+    // The alarm reads the real clock; everything above was stamped in 2026's past.
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    expect(await count()).toEqual([0, 0]);
+  });
+});
