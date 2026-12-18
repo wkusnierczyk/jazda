@@ -80,7 +80,7 @@ Every field is required unless marked optional. A reader ignores a field it does
 | `pl` | string, optional | The platform, track or stand, as the operator names it |
 | `arr` | pair | Arrival. Not on the boarding stop; required on every other |
 | `dep` | pair | Departure. Not on the alighting stop; required on every other |
-| `lat`, `lon` | number, optional | Degrees, at most 5 decimals (about 1 m, which a 32-bit `Float` holds), for the watch app's GPS progress; both or neither |
+| `lat`, `lon` | number, optional | Degrees, at most 5 decimals (about 1 m, which a 32-bit `Float` holds), for the watch app's GPS progress and its leave-in countdown from where the user is; both or neither |
 | `cancelled` | `true`, optional | Present only when the vehicle no longer serves this stop |
 
 **A transfer** (`"kind": "transfer"`): between the ride before it and the ride after it. Two rides always have exactly one transfer between them, and nothing else: a walk within the change, even to a stop of another name, is counted in `marginMin`, not sent as a walk
