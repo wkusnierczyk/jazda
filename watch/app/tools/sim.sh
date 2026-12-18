@@ -7,7 +7,7 @@
 #                      for it to answer
 #
 # The simulator listens on the first free port from 1234 up, not on 1234 itself (playbook,
-# reference/testing.md; proved on SDK 9.3.0 in Holmes Pass #23): with 1234 taken it comes up
+# reference/testing.md; proved on SDK 9.3.0 in Holmes Pass): with 1234 taken it comes up
 # on 1235. A probe of 1234 alone then read a running simulator as absent, started a second
 # launcher and gave up after 60 s (wkusnierczyk/garmin-heartrate-time#64). So 1234 to 1238 are probed, as Holmes Pass's
 # tools/test.sh does. A listener there counts only while a simulator process runs, so that

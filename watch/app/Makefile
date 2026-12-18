@@ -54,6 +54,26 @@ override APP_VERSION = $(shell tr '\n\r\t' '   ' < "$(MANIFEST)" \
   | awk '{ tag = $$0 } END { if (NR == 1) print tag }' \
   | sed -nE 's/.*[[:space:]]version="((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))".*/\1/p')
 
+# The trip timeline's sample fixtures (contract/README.md), which the unit tests read: a test build
+# cannot open files, so make test copies each into resources-fixtures/, gitignored, with a jsonData
+# resource for it, whose id is the file's name with every character but a letter, a digit or _ made
+# _ (no-live-data.json is Rez.JsonData.no_live_data); test.jungle adds the directory. Written into
+# resources-fixtures.tmp/ and moved into place, as the stamp is.
+## The contract's sample timelines, compiled into the unit tests' build
+FIXTURES ?= $(ROOT)/contract/fixtures
+define fixtures
+@set -- "$(FIXTURES)"/*.json; test -f "$$1" || { echo "No contract fixtures, *.json, in \"$(FIXTURES)\"."; \
+  echo "Pass their directory:  make $@ FIXTURES=/path/to/contract/fixtures"; exit 1; }; \
+  rm -rf resources-fixtures.tmp && mkdir -p resources-fixtures.tmp/jsonData || exit 1; \
+  { echo '<!-- Written by make test; see FIXTURES in the Makefile. -->'; echo '<resources>'; \
+    for f in "$$@"; do name=$$(basename "$$f"); id=$$(printf '%s' "$${name%.json}" | tr -c 'A-Za-z0-9_' '_'); \
+      case $$id in [0-9]*) id=_$$id ;; esac; \
+      cp "$$f" "resources-fixtures.tmp/jsonData/$$name" || exit 1; \
+      printf '    <jsonData id="%s" filename="jsonData/%s"/>\n' "$$id" "$$name"; done; \
+    echo '</resources>'; } > resources-fixtures.tmp/fixtures.xml && \
+  rm -rf resources-fixtures && mv resources-fixtures.tmp resources-fixtures
+endef
+
 ## The directory export writes the bundle to
 EXPORT_DIR ?= export
 # monkeyc names the .prg files inside a bundle after the bundle, so it is built as <app>.iq in a
@@ -137,7 +157,8 @@ endef
 # product in the manifest (-e, no -d) and strips debug information (-r).
 BUILD_FLAGS  := -w -y "$(KEY)" -d $(DEVICE) -f "$(JUNGLE)"
 # Empty for build and run; sideload sets -r: a release build, without the debug information a debug
-# build keeps in the app's memory, with the .prg.debug.xml beside it, so a crash's pc still maps.
+# build keeps in the app's memory. Its .prg.debug.xml beside it maps a crash's pc only until the next
+# build writes over it: keep a copy of both when a sideloaded build is worn to collect data.
 RELEASE_FLAG :=
 TEST_FLAGS   := -w -y "$(KEY)" -d $(DEVICE) -f "$(TEST_JUNGLE)" --unit-test
 EXPORT_FLAGS := -e -r -w -y "$(KEY)" -f "$(JUNGLE)"
@@ -174,11 +195,12 @@ run: build sim
 # starts. A run that prints nothing (no (:test) functions, or no simulator) fails too. The simulator
 # is started after the test build, so a build that fails does not open it. Only one monkeydo session
 # at a time: a second one hangs.
-## Run the unit tests (source/tests/) in the simulator [DEVICE DEV_KEY]
+## Run the unit tests (source/tests/) in the simulator, with the contract's fixtures [DEVICE DEV_KEY FIXTURES]
 test:
 	$(require_sdk)
 	$(require_key)
 	$(stamp)
+	$(fixtures)
 	@echo "Building the unit tests for $(DEVICE)..."
 	@$(MONKEYC) $(TEST_FLAGS) -o $(TEST_OUTPUT)
 	@$(SUBMAKE) --no-print-directory sim
@@ -193,7 +215,9 @@ test:
 # which "origin" tells from this file's default) is honoured, as in Heartrate Time:
 #   - the watch is identified: DEVICE must be that product, or the run is refused;
 #   - the watch answers but cannot be identified (detect exits 1): the build is for DEVICE;
-#   - no watch answers (exit 2): retried, then fatal whatever DEVICE says.
+#   - no watch answers (exit 2): retried, then fatal whatever DEVICE says;
+#   - without DEVICE, a watch that answers but cannot be identified (exit 1) is fatal at once, with
+#     detect's own message: a retry cannot change it.
 # Then the device log, GARMIN/Apps/LOGS/Jazda.TXT, is created empty if it is not there; one that is
 # there is left as it is. Retried only when no watch answered.
 ## Build for the connected watch as a release build (-r), copy it over USB, and create its device log if absent (MTP; brew install libmtp) [DEVICE DEV_KEY WAIT EVERY TRIES BACKOFF CIQ_HOME]
@@ -206,6 +230,7 @@ sideload:
 	  watch=$$(CIQ_HOME="$(CIQ_HOME)" tools/sideload.sh detect) && rc=0 || rc=$$?; \
 	  test $$rc -ne 0 || break; \
 	  if [ $$rc -ne 2 ] && [ -n "$$asked" ]; then watch=; break; fi; \
+	  test $$rc -eq 2 || exit 1; \
 	  test $$n -lt $(TRIES) || { echo "The watch did not answer after $(TRIES) attempts."; exit 1; }; \
 	  echo "Detect attempt $$n of $(TRIES) failed; trying again in $${gap}s."; \
 	  sleep $$gap; n=$$((n+1)); gap=$$((gap*2)); \
@@ -261,7 +286,7 @@ export:
 ## Remove every build output, the default export/ included
 clean:
 	@rm -Rf $(APP).prg $(APP)-settings.json $(APP).prg.debug.xml test_build* gen/ internal-mir/ external-mir/ \
-	  export/ $(STAMP_DIR)/
+	  export/ $(STAMP_DIR)/ resources-fixtures/ resources-fixtures.tmp/
 	@echo "Clean complete."
 
 # The help is the "## " line above each target and ?= variable; tools/make-help.py (as in Matrix

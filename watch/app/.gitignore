@@ -13,6 +13,10 @@ test_build.log
 # The build's stamp, written by make before every build (the Makefile's STAMP).
 resources-stamp/
 
+# The contract's fixtures, copied in by make test (the Makefile's FIXTURES).
+resources-fixtures/
+resources-fixtures.tmp/
+
 # Python's bytecode caches, from running the tools.
 __pycache__/
 

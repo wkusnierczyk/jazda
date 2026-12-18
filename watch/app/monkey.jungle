@@ -3,7 +3,10 @@
 #   monkeyc -f "monkey.jungle;phone.jungle" ...    make build, make run, make sideload, make export
 #   monkeyc -f "monkey.jungle;test.jungle" ...     make test
 #
-# Each of those appends to base.excludeAnnotations; nothing after them may replace the list.
+# Each of those appends to base.excludeAnnotations; nothing after them may replace the list. This
+# file does not build on its own: with neither file after it, source/Link.mc has both its (:phone)
+# and its (:nophone) functions, and monkeyc refuses the redefinition. A build outside make, or an
+# editor's, names "monkey.jungle;phone.jungle".
 
 project.manifest = manifest.xml
 
@@ -15,7 +18,7 @@ base.sourcePath = source
 
 # The default resources, then the build's stamp (the Makefile's STAMP): AppVersion and AppCommit,
 # written by make before every build, replace the Unknown fallbacks in resources/strings. Gitignored;
-# a build outside make, with no stamp, shows the fallbacks. A resource path that is not there is
+# a build outside make (monkey.jungle;phone.jungle), with no stamp, shows the fallbacks. A resource path that is not there is
 # skipped without a word.
 base.resourcePath = resources;resources-stamp
 
