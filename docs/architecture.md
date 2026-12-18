@@ -58,7 +58,8 @@ The backend is the source of truth for trips and profiles; every other copy is a
 
 | Tier | Store | Holds | Lifetime | If lost |
 | --- | --- | --- | --- | --- |
-| Backend | Durable Object per user (SQLite storage) | Profile, pace, paired devices, push tokens, saved trips | Until the user deletes the pairing | Re-pair; saved trips gone |
+| Backend | Durable Object per user (SQLite storage) | Profile, pace, paired devices and their token hashes, push tokens, saved trips | Until its last device is revoked | Re-pair; saved trips gone |
+| Backend | One Durable Object for pairing (SQLite storage) | Pairing codes in flight, per-address counters | Minutes: a code's life, then the claim window | Pairings in flight start over |
 | Backend | Durable Object per active trip | Timeline, last OJP response hash, alert state | Planned arrival plus a grace period, then deleted | Monitoring stops; watch keeps its cache |
 | Backend | KV | Station names and coordinates, formation cache | Refreshed at each timetable change | Rebuilt from open data |
 | Companion | Local database, encrypted | Saved and recurring trips, ticket QR payloads, settings | Until the user deletes them | Restore trips from the backend; tickets re-imported |
@@ -152,9 +153,9 @@ Alerts follow the same rule in reverse: an alert fires only on a confirmed chang
 The only secret the system holds is the open data API key, and it never leaves the backend. Everything else is the user's movement data, which is kept briefly and never sold or analysed.
 
 - **API key**: a Worker secret, never in this repository. Anyone running their own backend brings their own opentransportdata key. Watch and phone never see it, so a decompiled `.prg` or APK leaks nothing.
-- **Identity without accounts**: the watch app shows a six-character pairing code; the companion enters it; the backend issues one bearer token per device. Revoking a device deletes its token.
-- **Transport**: HTTPS only. Watch requests carry the token in a header, never in the URL, because URLs end up in logs.
-- **Abuse limits**: per-token rate limits in the Worker protect the API key's quota.
+- **Identity without accounts**: the watch app shows a six-character pairing code; the companion enters it; the backend issues one bearer token per device. The watch collects its own token with a claim secret it got with the code, so the code alone, seen over someone's shoulder, never yields the watch's token. The backend stores only each token's hash. Revoking a device deletes its token. The flow and the endpoints are in [`api.md`](api.md); how the watch face pairs is open (#61).
+- **Transport**: HTTPS only. Every request carries its token in the `Authorization` header, never in the URL, because URLs end up in logs.
+- **Abuse limits**: per-token rate limits in the Worker protect the API key's quota; pairing is limited per client address and, for wrong codes, globally ([`api.md`](api.md), *Rate limits*).
 - **Data minimisation**: trips are deleted after arrival plus a grace period; no location history is stored anywhere; logs hold no coordinates.
 - **Tickets**: never sent to the backend. The Android app extracts the QR payload from the ticket PDF and sends it to the watch over the Mobile SDK link; the watch stores the payload, never an image, and draws the code itself ([`ticket-qr.md`](ticket-qr.md)).
 - **Swiss law**: travel patterns are personal data under the Swiss Federal Act on Data Protection (FADP), so a hosted public version needs a privacy notice stating what is kept and for how long.
