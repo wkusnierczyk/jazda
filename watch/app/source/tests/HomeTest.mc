@@ -2,20 +2,46 @@ import Toybox.Lang;
 import Toybox.Test;
 import Toybox.WatchUi;
 
-// The home screen's lines, and the stamp make writes before every build.
+// The home screen's pure parts, and the stamp make writes before every build.
 (:test)
 module HomeTest {
 
     (:test)
-    function theNameAndTheVersion(logger as Logger) as Boolean {
-        var l = Home.lines("Jazda", "1.2.3", "0123abc", false);
-        return l.size() == 2 && l[0].equals("Jazda") && l[1].equals("1.2.3");
+    function theFooterIsTheVersion(logger as Logger) as Boolean {
+        var l = Home.footer("1.2.3", "0123abc", false);
+        return l.size() == 1 && l[0].equals("1.2.3");
     }
 
     (:test)
     function debugAddsTheCommit(logger as Logger) as Boolean {
-        var l = Home.lines("Jazda", "1.2.3", "0123abc-dirty", true);
-        return l.size() == 3 && l[2].equals("0123abc-dirty");
+        var l = Home.footer("1.2.3", "0123abc-dirty", true);
+        return l.size() == 2 && l[1].equals("0123abc-dirty");
+    }
+
+    // Whole minutes, rounded down; a fetchedAt ahead of the clock is 0.
+    (:test)
+    function theAgeInMinutes(logger as Logger) as Boolean {
+        Test.assertEqual(Home.ageMinutes(1000, 1000), 0);
+        Test.assertEqual(Home.ageMinutes(1059, 1000), 0);
+        Test.assertEqual(Home.ageMinutes(1060, 1000), 1);
+        Test.assertEqual(Home.ageMinutes(1000 + 725, 1000), 12);
+        return Home.ageMinutes(1000, 1090) == 0;
+    }
+
+    (:test)
+    function hhmmPads(logger as Logger) as Boolean {
+        return Home.hhmm(7, 4).equals("07:04") && Home.hhmm(23, 59).equals("23:59") && Home.hhmm(0, 0).equals("00:00");
+    }
+
+    // The backend's address, BACKEND_URL as make stamps it (or the default in resources/strings): a
+    // scheme and a host, with no path, so that the app can append each endpoint's.
+    (:test)
+    function theBackendIsAnOrigin(logger as Logger) as Boolean {
+        var b = WatchUi.loadResource(Rez.Strings.Backend) as String;
+        var https = b.find("https://") == 0 || b.find("http://") == 0;
+        var rest = b.substring(b.find("//") as Number + 2, b.length()) as String;
+        Test.assertMessage(https && rest.length() > 0 && rest.find("/") == null, "Backend is \"" + b + "\"");
+        return true;
     }
 
     // The stamp reached this build: make writes the manifest's version and the commit into

@@ -1,9 +1,13 @@
 import Toybox.Graphics;
 import Toybox.Lang;
+import Toybox.Time;
+import Toybox.Time.Gregorian;
 import Toybox.WatchUi;
 
-// The placeholder home screen (#16): the app's name and version, centred, and with debug information
-// on, the commit it was built from. The trip pages replace it (#25).
+// The placeholder screen (#16, #24), until the trip pages from the UX mock replace it (#25): while
+// unpaired, the pairing code; once paired, the active trip's essentials and its data's age, or the
+// app's name; then the status line (Session.status), the version, and with debug information on, the
+// commit it was built from. Lines are centred as one block, each cut to fit the screen's width.
 class HomeView extends WatchUi.View {
 
     // From the build's stamp (the Makefile's STAMP), or Unknown in a build make did not stamp.
@@ -19,19 +23,97 @@ class HomeView extends WatchUi.View {
     function onUpdate(dc as Graphics.Dc) as Void {
         dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_BLACK);
         dc.clear();
-        var name = WatchUi.loadResource(Rez.Strings.AppName) as String;
-        var lines = Home.lines(name, _version, _commit, Settings.debug());
-        var fonts = [Graphics.FONT_MEDIUM, Graphics.FONT_SMALL, Graphics.FONT_XTINY] as Array<Graphics.FontDefinition>;
+        var lines = [] as Array<String>;
+        var fonts = [] as Array<Graphics.FontDefinition>;
+        var s = Link.session();
+        var now = Time.now().value();
+        var trip = s != null ? s.trip : null;
+        if (s != null && !s.paired()) {
+            lines.add(text(s.unpaired ? Rez.Strings.PairAgain : Rez.Strings.Pair));
+            fonts.add(Graphics.FONT_SMALL);
+            var code = s.shown(now);
+            lines.add(code != null ? code : text(Rez.Strings.NoCode));
+            fonts.add(Graphics.FONT_LARGE);
+        } else if (s != null && trip != null) {
+            var t = Trip.summary(trip);
+            lines.add(Lang.format(text(Rez.Strings.TripLine), [t[:line], t[:dir]]));
+            lines.add(Home.clock(t[:dep] as Number) + " " + stop(t[:from] as String, t[:fromPl] as String?));
+            lines.add(Home.clock(t[:arr] as Number) + " " + (t[:to] as String));
+            fonts.addAll([Graphics.FONT_SMALL, Graphics.FONT_SMALL, Graphics.FONT_SMALL]);
+            var changes = t[:changes] as Number;
+            if (changes > 0) {
+                lines.add(changes == 1 ? text(Rez.Strings.TripChange)
+                    : Lang.format(text(Rez.Strings.TripChanges), [changes]));
+                fonts.add(Graphics.FONT_XTINY);
+            }
+            lines.add(Lang.format(text(Rez.Strings.Age), [Home.ageMinutes(now, trip.get("fetchedAt") as Number)]));
+            fonts.add(Graphics.FONT_XTINY);
+        } else {
+            lines.add(text(Rez.Strings.AppName));
+            fonts.add(Graphics.FONT_MEDIUM);
+            var with = s != null ? s.pairedWith : null;
+            if (with != null) {
+                lines.add(Lang.format(text(Rez.Strings.PairedWith), [with]));
+                fonts.add(Graphics.FONT_XTINY);
+            }
+        }
+        if (s != null) {
+            var status = statusText(s, now);
+            if (status != null) {
+                lines.add(status);
+                fonts.add(Graphics.FONT_XTINY);
+            }
+        }
+        var footer = Home.footer(_version, _commit, Settings.debug());
+        for (var i = 0; i < footer.size(); i++) {
+            lines.add(footer[i]);
+            fonts.add(Graphics.FONT_XTINY);
+        }
+        draw(dc, lines, fonts);
+    }
+
+    private function draw(dc as Graphics.Dc, lines as Array<String>, fonts as Array<Graphics.FontDefinition>) as Void {
         var heights = [] as Array<Number>;
         for (var i = 0; i < lines.size(); i++) {
             heights.add(dc.getFontHeight(fonts[i]));
         }
         var tops = Layout.centredTops(dc.getHeight(), heights);
         var x = dc.getWidth() / 2;
+        var width = dc.getWidth() * 4 / 5;
         for (var i = 0; i < lines.size(); i++) {
+            var line = Graphics.fitTextToArea(lines[i], fonts[i], width, heights[i], true);
             dc.setColor(i == 0 ? Graphics.COLOR_WHITE : Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(x, tops[i], fonts[i], lines[i], Graphics.TEXT_JUSTIFY_CENTER);
+            dc.drawText(x, tops[i], fonts[i], line, Graphics.TEXT_JUSTIFY_CENTER);
         }
+    }
+
+    private function stop(name as String, platform as String?) as String {
+        return platform != null ? Lang.format(text(Rez.Strings.TripPlatform), [name, platform]) : name;
+    }
+
+    // The status line's text, or null when there is nothing to say.
+    private function statusText(s as Session, now as Number) as String? {
+        var st = s.status(now);
+        if (st == Session.FINE) {
+            return null;
+        }
+        if (st == Session.FAILING) {
+            return Lang.format(text(Rez.Strings.StatusFailing), [s.failure]);
+        }
+        var ids = {
+            Session.OFFLINE => Rez.Strings.StatusOffline,
+            Session.LOADING => Rez.Strings.StatusLoading,
+            Session.GETTING_CODE => Rez.Strings.StatusGettingCode,
+            Session.WAITING => Rez.Strings.StatusWaiting,
+            Session.NO_TRIP => Rez.Strings.StatusNoTrip,
+            Session.OUTDATED => Rez.Strings.StatusOutdated
+        } as Dictionary<Number, ResourceId>;
+        var id = ids.get(st);
+        return id != null ? text(id) : null;
+    }
+
+    private function text(id as ResourceId) as String {
+        return WatchUi.loadResource(id) as String;
     }
 }
 
@@ -50,13 +132,29 @@ class HomeDelegate extends WatchUi.BehaviorDelegate {
 
 module Home {
 
-    // The home screen's lines, top to bottom: the name, the version, and with debug information on,
-    // the commit. HomeView draws at most three, one font each.
-    function lines(name as String, version as String, commit as String, debug as Boolean) as Array<String> {
-        var out = [name, version] as Array<String>;
+    // The screen's last lines: the version, and with debug information on, the commit.
+    function footer(version as String, commit as String, debug as Boolean) as Array<String> {
+        var out = [version] as Array<String>;
         if (debug) {
             out.add(commit);
         }
         return out;
+    }
+
+    // The data's age in whole minutes, rounded down, from fetchedAt; 0 for a fetchedAt ahead of the
+    // watch's clock.
+    function ageMinutes(now as Number, fetchedAt as Number) as Number {
+        var age = now - fetchedAt;
+        return age > 0 ? age / 60 : 0;
+    }
+
+    // A time of day on the watch's clock, as hh:mm.
+    function clock(t as Number) as String {
+        var info = Gregorian.info(new Time.Moment(t), Time.FORMAT_SHORT);
+        return hhmm(info.hour as Number, info.min as Number);
+    }
+
+    function hhmm(hour as Number, min as Number) as String {
+        return hour.format("%02d") + ":" + min.format("%02d");
     }
 }

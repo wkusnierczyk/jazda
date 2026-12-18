@@ -5,8 +5,8 @@ import Toybox.WatchUi;
 // The trip timeline's sample fixtures (contract/fixtures/, contract/README.md) reach the unit tests'
 // build: make test copies them into resources-fixtures/, one jsonData resource each, named after the
 // file with every character but a letter, a digit or _ made _, and test.jungle adds the directory.
-// Only that they are there and are timelines at the top: parsing them is #24's, with the code that
-// parses a fetched timeline.
+// Only that they are there and are timelines at the top: TripTest and SessionTest read them with the
+// code that reads a fetched timeline.
 (:test)
 module FixturesTest {
 

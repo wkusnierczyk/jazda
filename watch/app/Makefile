@@ -84,7 +84,8 @@ EXPORT_STAGE = $(EXPORT_DIR)/.stage
 # The home screen shows the version on the watch, and with debug information on, the commit it was
 # built from; an app cannot read either for itself (docs/development.md, One version). So every build
 # first writes both into a string resource, STAMP, which monkey.jungle puts after resources, so that
-# its AppVersion and AppCommit replace the Unknown fallbacks in resources/strings. As Heartrate Time's
+# its AppVersion and AppCommit replace the Unknown fallbacks in resources/strings (and its Backend,
+# BACKEND_URL below, the default there). As Heartrate Time's
 # and Matrix Time's (playbook, reference/settings.md, An About entry).
 #
 # The commit is the first seven hex digits of HEAD, with -dirty when the tree differs from it (a
@@ -105,16 +106,31 @@ export APP_COMMIT
 # locales, macOS's among them.
 HEXDIGIT := [0123456789abcdef]
 HEX := $(HEXDIGIT)$(HEXDIGIT)$(HEXDIGIT)$(HEXDIGIT)$(HEXDIGIT)$(HEXDIGIT)$(HEXDIGIT)
+
+# The backend the build talks to (docs/api.md), stamped beside the version as the string Backend, to
+# which the app appends each endpoint's path. The default is the production address; a build for a
+# backend run elsewhere names it, as make run BACKEND_URL=http://127.0.0.1:8787 for npm run dev in
+# backend/ (the simulator then needs Settings > Use Device HTTPS Requirements off; a watch, through the
+# phone, needs https). Read from the environment by the recipe, as APP_COMMIT is, and checked for its
+# shape, a scheme and a host with a port or not, on one line, so nothing else reaches the stamp.
+## The backend's address the build talks to: http(s)://host[:port], no path
+BACKEND_URL ?= https://jazda.app
+export BACKEND_URL
+BACKEND_SHAPE := https?://[A-Za-z0-9.-]+(:[0-9]+)?
 define stamp
 @test -n "$(APP_VERSION)" || { echo "No MAJOR.MINOR.PATCH application version found in $(MANIFEST)."; exit 1; }
 @test -n "$$APP_COMMIT" || { echo "No git commit to stamp into the build: build from a git checkout, or pass APP_COMMIT=."; exit 1; }
 @case "$$APP_COMMIT" in $(HEX) | $(HEX)-dirty) ;; *) \
   printf 'APP_COMMIT must be seven hex digits, with -dirty or not, not "%s".\n' "$$APP_COMMIT"; exit 1 ;; esac
+@printf '%s' "$$BACKEND_URL" | LC_ALL=C grep -Eqx '$(BACKEND_SHAPE)' && \
+  test "$$(printf '%s' "$$BACKEND_URL" | wc -l)" -eq 0 || { \
+  printf 'BACKEND_URL must be http(s)://host[:port], with no path, not "%s".\n' "$$BACKEND_URL"; exit 1; }
 @mkdir -p $(dir $(STAMP)) && printf '%s\n' \
   '<!-- Written by make before every build; see STAMP in the Makefile. -->' \
   '<resources>' \
   '    <string id="AppVersion">$(APP_VERSION)</string>' \
   "    <string id=\"AppCommit\">$$APP_COMMIT</string>" \
+  "    <string id=\"Backend\">$$BACKEND_URL</string>" \
   '</resources>' > $(STAMP).$$$$ && mv -f $(STAMP).$$$$ $(STAMP)
 endef
 
@@ -271,6 +287,8 @@ sideload:
 ## Build the signed .iq store bundle, every product in the manifest [DEV_KEY EXPORT_DIR]
 export:
 	@test -n "$(APP_VERSION)" || { echo "No MAJOR.MINOR.PATCH application version found in $(MANIFEST)."; exit 1; }
+	@case "$$BACKEND_URL" in https://*) ;; *) \
+	  printf 'The store bundle talks to its backend through the phone, over https only, not "%s".\n' "$$BACKEND_URL"; exit 1 ;; esac
 	$(require_sdk)
 	$(require_key)
 	$(stamp)

@@ -16,10 +16,11 @@ project.typecheck = 3
 # Name the source directory: the default globs every .mc under this directory, .dev/ included.
 base.sourcePath = source
 
-# The default resources, then the build's stamp (the Makefile's STAMP): AppVersion and AppCommit,
-# written by make before every build, replace the Unknown fallbacks in resources/strings. Gitignored.
-# A build outside make (monkey.jungle;phone.jungle) shows the fallbacks when there is no stamp, and
-# the last make build's version and commit when there is one, whatever its own code: make clean
-# first. A resource path that is not there is skipped without a word.
+# The default resources, then the build's stamp (the Makefile's STAMP): AppVersion, AppCommit and
+# Backend, written by make before every build, replace the fallbacks in resources/strings. Gitignored.
+# A build outside make (monkey.jungle;phone.jungle) has the fallbacks when there is no stamp, and the
+# last make build's version, commit and backend when there is one, whatever its own code: after a
+# make run BACKEND_URL=..., an editor's build talks to that backend too. make clean first.
+# A resource path that is not there is skipped without a word.
 base.resourcePath = resources;resources-stamp
 
