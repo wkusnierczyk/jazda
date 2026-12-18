@@ -1,0 +1,111 @@
+#!/bin/sh
+# Tests tools/check-version.sh on made-up trees: that it passes a tree in step, and refuses each way a
+# tree can be out of step. CI runs it beside the check itself, since no pull request would otherwise
+# show that a refusal still refuses.
+#
+#   tools/test-check-version.sh
+#
+# Exit status 0 when every case behaves, 1 otherwise. The trees go in a temporary directory, removed
+# on exit.
+
+set -eu
+
+check=$(cd "$(dirname "$0")" && pwd)/check-version.sh
+work=$(mktemp -d "${TMPDIR:-/tmp}/check-version-test.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+failures=0
+n=0
+
+# A tree in step at version $1: the watch app's manifest, the backend's package.json and lockfile.
+tree() {
+  dir="$work/$n"
+  rm -rf "$dir"
+  mkdir -p "$dir/watch/app" "$dir/backend"
+  printf '%s\n' "$1" > "$dir/VERSION"
+  cat > "$dir/watch/app/manifest.xml" <<EOF
+<?xml version="1.0"?>
+<iq:manifest version="3" xmlns:iq="http://www.garmin.com/xml/connectiq">
+    <iq:application id="00000000-0000-0000-0000-000000000000" type="watch-app" entry="App" version="$1" minApiLevel="5.2.0">
+    </iq:application>
+</iq:manifest>
+EOF
+  printf '{\n  "name": "b",\n  "version": "%s"\n}\n' "$1" > "$dir/backend/package.json"
+  printf '{\n  "name": "b",\n  "version": "%s",\n  "lockfileVersion": 3,\n  "packages": {\n    "": {\n      "name": "b",\n      "version": "%s"\n    }\n  }\n}\n' "$1" "$1" > "$dir/backend/package-lock.json"
+}
+
+# An Android app at versionName $1 and versionCode $2, Kotlin DSL.
+android() {
+  mkdir -p "$dir/android/app"
+  printf 'android {\n    defaultConfig {\n        versionCode = %s\n        versionName = "%s"\n    }\n}\n' "$2" "$1" \
+    > "$dir/android/app/build.gradle.kts"
+}
+
+# expect pass|fail "what" -- runs the check on the current tree.
+expect() {
+  if out=$("$check" "$dir" 2>&1); then got=pass; else got=fail; fi
+  if [ "$got" = "$1" ]; then
+    echo "ok   $2"
+  else
+    echo "FAIL $2: expected $1, got $got"
+    printf '%s\n' "$out" | sed 's/^/     | /'
+    failures=$((failures + 1))
+  fi
+  n=$((n + 1))
+}
+
+tree 1.2.3;  expect pass "a tree in step"
+tree 0.0.0;  expect pass "0.0.0, before the first release"
+tree 1.99.99; expect pass "MINOR and PATCH at 99"
+
+tree 1.2.3; sed -i.bak 's/version="1.2.3" minApiLevel/version="1.2.4" minApiLevel/' "$dir/watch/app/manifest.xml"
+expect fail "the manifest's version differs"
+tree 1.2.3; sed -i.bak 's/"1.2.3"/"1.2.4"/' "$dir/backend/package.json"
+expect fail "package.json's version differs"
+tree 1.2.3; sed -i.bak '3s/"1.2.3"/"1.2.4"/' "$dir/backend/package-lock.json"
+expect fail "the lockfile's top-level version differs"
+tree 1.2.3; sed -i.bak '8s/"1.2.3"/"1.2.4"/' "$dir/backend/package-lock.json"
+expect fail "the lockfile's packages[\"\"].version differs"
+tree 1.2.3; cp "$dir/backend/package.json" "$work/p.json"; mkdir "$dir/web"; cp "$work/p.json" "$dir/web/package.json"
+sed -i.bak 's/"1.2.3"/"0.0.0"/' "$dir/web/package.json"
+expect fail "the web app's package.json differs"
+tree 1.2.3; printf '{"name": "b"}\n' > "$dir/backend/package.json"
+expect fail "package.json without a version"
+
+tree 1.100.0; expect fail "MINOR at 100"
+tree 1.2.100; expect fail "PATCH at 100"
+tree 1.02.3;  expect fail "a leading zero"
+tree v1.2.3;  expect fail "a v in VERSION"
+tree 1.2;     expect fail "two numbers, not three"
+tree 1.2.3; printf '1.2.3\n1.2.3\n' > "$dir/VERSION"
+expect fail "VERSION on two lines"
+tree 1.2.3; printf '1.2.3' > "$dir/VERSION"
+expect fail "VERSION with no newline"
+tree 1.2.3; rm "$dir/VERSION"
+expect fail "no VERSION"
+
+tree 1.2.3; sed -i.bak 's|</iq:application>|</iq:application><iq:application version="1.2.3"/>|' "$dir/watch/app/manifest.xml"
+expect fail "two <iq:application> elements"
+tree 1.2.3; rm "$dir/watch/app/manifest.xml"
+expect fail "a watch tier with no manifest"
+tree 1.2.3; cp "$dir/watch/app/manifest.xml" "$dir/watch/app/manifest-premium.xml"
+expect pass "a second edition's manifest in step"
+sed -i.bak 's/version="1.2.3" minApiLevel/version="1.2.2" minApiLevel/' "$dir/watch/app/manifest-premium.xml"
+expect fail "a second edition's manifest out of step"
+tree 1.2.3; printf 'not xml' > "$dir/watch/app/manifest.xml"
+expect fail "a manifest that is not XML"
+
+tree 1.2.3; android 1.2.3 10203; expect pass "Android in step"
+tree 1.2.3; android 1.2.4 10203; expect fail "Android's versionName differs"
+tree 1.2.3; android 1.2.3 10204; expect fail "Android's versionCode differs from its formula"
+tree 1.2.3; android 1.2.3 10203; printf 'android { }\n' > "$dir/android/app/build.gradle.kts"
+expect fail "android/ with no versionName or versionCode"
+
+tree 1.2.3; rm -rf "$dir/watch" "$dir/backend"
+expect fail "no tier at all"
+
+if [ $failures -ne 0 ]; then
+  echo "$failures of $n cases failed."
+  exit 1
+fi
+echo "All $n cases behave."
