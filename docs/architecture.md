@@ -67,7 +67,7 @@ The backend is the source of truth for trips and profiles; every other copy is a
 | Watch face | Its own `Application.Storage` (not shared with the app), in small values (below) | Active trip timeline only | Until arrival | Re-fetch on next background run |
 | Watch app | `Properties` (editable in Garmin Connect) | Simple settings: units, alert style, default trip | Persistent | Defaults |
 
-The watch never stores location history. GPS fixes are used for progress and discarded.
+The watch never stores location history. GPS fixes are used for progress and the leave-in countdown, and discarded.
 
 ### On the watch: small values
 
@@ -126,10 +126,58 @@ Heavy and network-bound work runs in the backend; anything that must change ever
 | Phase, next stop, ETA, countdowns | Watch, every minute or second | Must work offline and cost no network |
 | Position along the line | Watch app (GPS) | Snap the fix to the leg's stop sequence; fall back to time interpolation in tunnels |
 | Wrong-train detection | Watch app | GPS moving away from the planned line for several fixes in a row |
-| Leave-in countdown | Watch | Distance to the station from the last GPS fix, divided by pace |
+| Leave-in countdown from the planned walk | Watch face and watch app | The first ride's expected departure less the walk's planned minutes: the timeline and the clock only, no position (*The leave-in countdown*, below) |
+| Leave-in countdown from where the user is | Watch app, from its own GPS fix | Only an app can start the GPS; a face reads a last known fix of unknown age (below) |
 | Map, route preview, deep links to maps apps | Companions | Screen size and phone APIs |
 
 The watch face does no GPS and no network work in its foreground; its `onUpdate` only reads the timeline held in memory and the clock, never storage (*On the watch: small values*, above).
+
+### The leave-in countdown
+
+"Leave in 8 min" answers the Before moment ([`vision.md`](vision.md)): when to set off for the first departure. A countdown from where the user is needs a fresh position, and a watch face cannot get one:
+
+- **A face reads the last known fix, and cannot ask for one.** `Position.getInfo()` is open to a face with the `Positioning` permission; `Position.enableLocationEvents()`, which starts the GPS, is for device apps and widgets only, and `Toybox.Sensor` is closed to faces (SDK 9.3.1: *Manifest and Permissions*, the permissions table and its footnotes; `Toybox.Position`). The last known fix is whatever the GPS last produced, in an activity or in the watch app, perhaps hours ago: `info.when` is its time, and "no position" can read as null, or as 180, 180 or 0, 0 (garmin-playbook, `reference/storage.md`, *Where the watch is*).
+- **The face's background service does no better.** It belongs to the face, so it cannot call `enableLocationEvents()` either. Whether it may call `Position.getInfo()` is not documented, and it would read the same last known fix.
+- **The watch app cannot hand the face a fix or a countdown through storage.** Each app's `Application.Storage` is its own (*Storage and persistence*, above). The one path between them is a complication, which nothing relies on (*Communication paths*, above). The app's own GPS probably refreshes the last known fix the face reads, but that is not measured, and it ages from the moment the app closes.
+- **`Position.Info.accuracy` is a class, not a distance**: `QUALITY_NOT_AVAILABLE`, `QUALITY_LAST_KNOWN` ("based on the last known GPS fix", whatever its age), `QUALITY_POOR` (a 2-D fix), `QUALITY_USABLE` (3-D, marginal HDOP), `QUALITY_GOOD`. No threshold in metres can be set on it, on a face or in the app.
+
+So the countdown is computed in two ways, and the face uses only the first.
+
+**From the planned walk: the face, and the app when it has no fresh fix.** The timeline already carries what it needs: a trip that starts with a walk has its `min`, the walk's length at the user's pace ([`trip-timeline.md`](trip-timeline.md)), and the first ride's boarding stop has its expected departure, the second time of `dep`.
+
+- Leave at = that departure less `min` minutes, rounded down to a whole minute. It changes only with a new revision of the trip, so it is computed when one is read and kept in memory.
+- Leave in = leave at less the clock, in whole minutes rounded down, recomputed on every `onUpdate`. A face's per-update work counts about 17 times in always-on on the epix Pro (Gen 2), which updates a face about 1,000 times an hour (garmin-playbook, `reference/performance.md`, *Every face: measured and published*); one subtraction is negligible even so, and the number is never older than one update.
+- Every rounding errs towards leaving early, the safe error. That needs the backend to round a walk's `min` up, which the contract does not say yet; #20, which writes it, settles it.
+
+What the face shows:
+
+- **A leave-in of 1 to 60 minutes**: "Leave in 8 min". The face's countdown is always this one, so it carries no "planned" marker, and it shows no position and no fix age: it is true from where the trip was planned.
+- **A leave-in over 60 minutes** (rounded down), such as a trip saved in the morning for the evening: the time to leave ("Leave 18:05"), not a count of minutes; with the day when it is not today. The layout is #31's.
+- **A leave-in of 0 or less** (so never "Leave in 0 min"), **or no walk first** (or a `min` of 0): the departure itself (platform, time, delay, minutes to it).
+- **A Disrupted trip** ([`trip-timeline.md`](trip-timeline.md), *Phase*): no leave-in at all, whatever disrupts it, a later transfer predicted missed included. The trip as planned no longer holds, and the Disrupted state says what now ([`vision.md`](vision.md)).
+
+The countdown is only as fresh as the timeline: the face's data age, with its stale threshold (#60), applies to it as to every time it shows.
+
+Why only the planned walk on the face: a countdown that jumps between two methods, as some other app's GPS happens to have run or not, would be harder to read than one that is always the planned walk. The backend could send the leave time instead, but the face derives it from two fields it already has, and a countdown from where the user is would need the watch's position sent to the backend, against the data minimisation of *Security and privacy*.
+
+**From where the user is: the watch app, while it is open.** The app starts the GPS itself (`enableLocationEvents`, continuous, as for ride progress) and takes a fix only when it is fresh and three-dimensional. It does so whether or not the trip starts with a walk:
+
+| Rule | Threshold | Why |
+|:--|:--|:--|
+| Accuracy | `QUALITY_USABLE` or `QUALITY_GOOD` | A 2-D fix (`QUALITY_POOR`) and a stored one (`QUALITY_LAST_KNOWN`) are not a position now |
+| Age | `info.when` at most 60 s before the clock; a fix with no `when` or no `position` does not qualify | A walker covers about 80 m a minute, about a minute of the countdown, its own unit: an older fix errs by more than the countdown can show. In a station hall or underground the events stop or degrade, and the age rule catches it |
+| Coordinates | The boarding stop has `lat` and `lon` | They are optional in the contract; without them there is nothing to measure to |
+| At the stop | Within 100 m of the boarding stop, once: it latches, until a new revision changes the boarding stop | The leave-in has ended: the app shows the departure. Latched, so that jitter at the edge, or a station larger than its one coordinate, does not switch it back |
+
+With such a fix:
+
+- The walk = the great-circle distance from the fix to the boarding stop, times a detour factor of 1.3 for streets that do not run straight, divided by the user's pace. The slack = the expected departure less the walk less the clock; the leave-in is the slack in whole minutes, rounded down, labelled as from here.
+- 1.3 and 100 m are starting values, not measured. #41 checks them: the walk computed at the trip's origin should match the walk's `min`, which checks 1.3 and the pace; the 100 m radius is checked at stations of different sizes.
+- Without such a fix, or when the fix stops qualifying, the app shows the planned countdown, as the face does, labelled as planned, and switches back when a fix qualifies. How long a value from here is held across a short gap, so that fixes dropping in and out under a station roof do not flip the label, is #41's to calibrate with the thresholds.
+- Both countdowns follow the face's display rules above: over 60 minutes the time to leave, at 0 or less the departure, nothing when Disrupted. One addition from here: a slack below 0 (unrounded), with the user not yet at the stop, means the user is late, and the app shows the departure with how late the user will be at this pace, in whole minutes rounded up ("2 min late at your pace"). The wording is #41's.
+- The fix is used and discarded, like every other (*Storage and persistence*).
+
+The position-based countdown needs the user's pace in metres a minute, which the timeline does not carry: a walk has only its minutes. The pace cannot be recovered from a walk's length either, since `min` is rounded to whole minutes, may be 0, and a trip that starts with a ride has no walk. So #41 adds an explicit, positive pace, from the personal pace of #40, and decides where it lives. In the timeline's header it would join the four fields every leg shares and the stored index `trip` holds (*On the watch: small values*), a profile edit would raise every active trip's `rev` and rewrite both stores whole, and the face's store would carry a value only the app uses; a pace sent to the app alone (its settings, or a profile answer from the backend) has none of that. Without a pace the app shows only the planned countdown. Nothing else is missing: the planned countdown uses only fields the contract has, and the face needs no coordinates for it, so its fetch may leave them out (#11).
 
 ## Reliability and graceful degradation
 
@@ -169,4 +217,5 @@ The only secret the system holds is the open data API key, and it never leaves t
 - [Garmin forum: background phone messages on real devices](https://forums.garmin.com/developer/connect-iq/f/discussion/433940/does-background-registerforphoneappmessageevent-actually-wake-a-watch-app-on-real-devices-fr265-ciq-5-2)
 - [Toybox.Application.Storage API reference](https://developer.garmin.com/connect-iq/api-docs/Toybox/Application/Storage.html)
 - [Heartrate Time #15](https://github.com/wkusnierczyk/garmin-heartrate-time/issues/15), where the limits of *On the watch: small values* were measured on an epix Pro (Gen 2) 47 mm; recorded in the owner's garmin-playbook (`reference/storage.md`, `reference/performance.md`)
+- [Toybox.Position API reference](https://developer.garmin.com/connect-iq/api-docs/Toybox/Position.html) and [Manifest and Permissions](https://developer.garmin.com/connect-iq/core-topics/manifest-and-permissions/), on who may start the GPS and what a fix's `when` and `accuracy` say (SDK 9.3.1)
 - [Garmin forum: watch face communication only from background](https://forums.garmin.com/developer/connect-iq/f/discussion/6150/check-for-companionapp-from-watchface)
