@@ -81,7 +81,7 @@
       "properties": {
         "kind": {"const": "walk"},
         "to": {"description": "Where the walk ends.", "$ref": "#/$defs/name"},
-        "min": {"description": "The walk's length in whole minutes.", "type": "integer", "minimum": 0, "maximum": 600}
+        "min": {"description": "The walk's length in whole minutes at the user's pace, rounded up.", "type": "integer", "minimum": 0, "maximum": 600}
       }
     },
     "ride": {
