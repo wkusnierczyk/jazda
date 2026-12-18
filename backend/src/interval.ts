@@ -55,8 +55,9 @@ export function lastArrival(legs: Leg[]): number | null {
 }
 
 /**
- * The watch's next fetch when no refresh of the monitor is due sooner: `IDLE_INTERVAL_MS` after
- * `now` (milliseconds), in Unix seconds as the watch's read gives `refreshAt`.
+ * `IDLE_INTERVAL_MS` after `now` (milliseconds), in Unix seconds as the watch's read gives
+ * `refreshAt`: the watch's next fetch outside the monitored span, or before it when nothing comes
+ * sooner (`Trip.readWithRefresh`).
  */
 export function idleRefreshAt(now: number): number {
   return Math.ceil((now + IDLE_INTERVAL_MS) / 1000);
