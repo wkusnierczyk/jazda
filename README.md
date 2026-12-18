@@ -17,6 +17,7 @@ Design phase. No code yet. Built first for one user's own trips, and open source
 | [`docs/architecture.md`](docs/architecture.md) | Tiers, communication paths, storage, compute, reliability, security |
 | [`docs/ticket-qr.md`](docs/ticket-qr.md) | Whether a ticket QR code can be shown on the watch |
 | [`docs/decisions.md`](docs/decisions.md) | Decisions taken and decisions still open |
+| [`docs/development.md`](docs/development.md) | Repository layout, the one version, how each tier builds and tests |
 
 ## Data
 
