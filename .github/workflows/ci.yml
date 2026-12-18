@@ -65,8 +65,8 @@ jobs:
   # Whether the tiers' jobs run: code=false only for a pull request whose every changed file is
   # documentation, docs/ or a *.md at the top; contract/README.md counts as code, being in a tier's
   # directory. The merge commit is diffed against the base's head, so the files are the pull
-  # request's own. An empty or failed diff counts as code, so a mistake runs too much, never too
-  # little. Not paths-ignore, which would stop the whole workflow, the checks that must run too.
+  # request's own; --no-renames, so a file moved into docs/ lists its old path too. An empty or
+  # failed diff counts as code, so a mistake runs too much, never too little. Not paths-ignore, which would stop the whole workflow, the checks that must run too.
   changes:
     name: changes
     runs-on: ubuntu-latest
@@ -85,7 +85,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           code=true
-          if [ "$EVENT" = pull_request ] && files=$(git diff --name-only "$BASE" HEAD) && [ -n "$files" ]; then
+          if [ "$EVENT" = pull_request ] && files=$(git diff --no-renames --name-only "$BASE" HEAD) && [ -n "$files" ]; then
             echo "Changed files:"
             echo "$files"
             # The files that are not documentation; none, and the tiers' jobs are skipped.

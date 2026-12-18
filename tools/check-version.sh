@@ -58,7 +58,8 @@ try:
     elif kind == "gradle":
         text = open(path, encoding="utf-8").read()
         # Comments go first, so a field commented out is not read, scanned as the compilers do: a
-        # comment marker inside a string is text, a // ends at the line's end, and a /* */ nests
+        # comment marker inside a string ("…", '…', or a
+        # triple-quoted one over several lines) is text, a // ends at the line's end, and a /* */ nests
         # in Kotlin (.kts) and not in Groovy. Each comment leaves a space, or its newlines, so the
         # lines stay apart. Beside the code, a copy with every string's contents blanked tells a
         # field's name in code from the same word in a string. Then each field in code must be a
@@ -72,8 +73,8 @@ try:
             blank.append(re.sub(r"[^\n]", " ", piece) if string else piece)
         while i < n:
             c = text[i]
-            if text.startswith('"""', i):
-                j = text.find('"""', i + 3)
+            if text.startswith('"""', i) or text.startswith("'''", i):
+                j = text.find(text[i:i + 3], i + 3)
                 j = n if j < 0 else j + 3
                 keep(text[i:j], string=True); i = j
             elif c in "\"'":

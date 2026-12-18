@@ -41,10 +41,15 @@ android() {
     > "$dir/android/app/build.gradle.kts"
 }
 
-# expect pass|fail "what" -- runs the check on the current tree.
+# expect pass|fail "what" [text] -- runs the check on the current tree; with text, its output must
+# also hold it, so a case fails for the reason it names and not for another.
 expect() {
   if out=$("$check" "$dir" 2>&1); then got=pass; else got=fail; fi
-  if [ "$got" = "$1" ]; then
+  if [ "$got" = "$1" ] && [ -n "${3:-}" ] && ! printf '%s\n' "$out" | grep -qF -- "$3"; then
+    echo "FAIL $2: $got as expected, but the output does not say \"$3\""
+    printf '%s\n' "$out" | sed 's/^/     | /'
+    failures=$((failures + 1))
+  elif [ "$got" = "$1" ]; then
     echo "ok   $2"
   else
     echo "FAIL $2: expected $1, got $got"
@@ -145,13 +150,13 @@ rm "$dir/android/app/build.gradle.kts"
 expect fail "a block comment in Groovy does not nest"
 tree 1.2.3; android 1.2.3 10203
 printf 'android {\n    productFlavors {\n        create("demo") { versionCode = 99 }\n    }\n}\n' >> "$dir/android/app/build.gradle.kts"
-expect fail "a versionCode inside a block on the same line"
+expect fail "a versionCode inside a block on the same line" "is not alone on its line"
 tree 1.2.3; android 1.2.3 10203
 printf 'android {\n    defaultConfig {\n        minSdk = 26; versionName = "9.9.9"\n    }\n}\n' >> "$dir/android/app/build.gradle.kts"
-expect fail "a versionName after a semicolon"
+expect fail "a versionName after a semicolon" "is not alone on its line"
 tree 1.2.3; android 1.2.3 10203
 printf 'android.defaultConfig.versionCode = 10204\n' >> "$dir/android/app/build.gradle.kts"
-expect fail "a versionCode behind a dot"
+expect fail "a versionCode behind a dot" "is not alone on its line"
 tree 1.2.3; android 1.2.3 10203
 printf 'val note = "versionCode 1, versionName x"\n' >> "$dir/android/app/build.gradle.kts"
 expect pass "the fields' names inside a string are text"
@@ -160,6 +165,11 @@ mv "$dir/android/app/build.gradle.kts" "$dir/android/my app/build.gradle.kts"
 expect pass "a Gradle build in a directory with a space"
 sed -i.bak 's/10203/10204/' "$dir/android/my app/build.gradle.kts"
 expect fail "a Gradle build in a directory with a space, out of step"
+
+tree 1.2.3; android 1.2.3 10203
+printf "android {\\n    defaultConfig {\\n        versionCode 10203\\n        versionName '1.2.3'\\n        description = '''one\\n/* two'''\\n        versionCode 10204\\n        note = '*/'\\n    }\\n}\\n" > "$dir/android/app/build.gradle"
+rm "$dir/android/app/build.gradle.kts"
+expect fail "a /* inside a string over several lines opens no comment, Groovy DSL" 'versionCode is "10204"'
 
 tree 9999.0.0; expect pass "MAJOR at 9999"
 tree 10000.0.0; expect fail "MAJOR at 10000"
