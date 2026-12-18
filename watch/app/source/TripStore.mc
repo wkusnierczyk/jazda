@@ -31,8 +31,10 @@ class TripStore {
     private var _faultStored as Boolean = false;
     // Whether the next write skips step 1 and writes the trip whole: the store was found torn at start.
     var repair as Boolean = false;
-    // Whether the stored trip is in a format version this app does not know.
+    // Whether the stored trip is in a later format version than this app's: the app needs updating. One
+    // in an earlier version, left by an older build, is no trip, and the next write is whole.
     var outdated as Boolean = false;
+    private var _older as Boolean = false;
     // Whether the index read was not one: until the next switch, either set may hold up to
     // TripValues.MOST values, so that switch bounds the set it leaves at that.
     private var _unknown as Boolean = false;
@@ -65,6 +67,10 @@ class TripStore {
             if (count("n") == 0 || outdated) {
                 return null;
             }
+            if (_older) {
+                repair = true;
+                return null;
+            }
             var t = values();
             if (t != null) {
                 return t;
@@ -95,7 +101,7 @@ class TripStore {
         if (mine && isTrue(index.get("ended"))) {
             return ENDED;
         }
-        if (mine && !repair && count("n") > 0 && same(rev, index.get("rev"))) {
+        if (mine && !repair && count("n") > 0 && same(rev, index.get("rev")) && same(t.get("v"), index.get("v"))) {
             var h = copy(index);
             h.put("fetchedAt", t.get("fetchedAt") as Number);
             if (!put(TripValues.INDEX, h, count("g"), rev, now)) {
@@ -108,8 +114,9 @@ class TripStore {
         // 2.
         var parts = TripValues.plan(t);
         if (parts == null) {
-            // An end that cannot be written keeps its reason; the next answer tries it all again.
-            if (!mine && end(now, null, true) == NOT_STORED) {
+            // An end that cannot be written keeps its reason; the next answer tries it all again. Not
+            // marked: the trip ended this way may be made active again.
+            if (!mine && end(now, null, false) == NOT_STORED) {
                 return NOT_STORED;
             }
             record("tooLarge", next(count("g")), rev, now);
@@ -134,9 +141,10 @@ class TripStore {
 
     // Ends a trip: a new generation of no values, the index keeping the ended trip's header. header is
     // that trip's (Trip.index), which need not be the one stored (its write may have failed); null
-    // ends the stored trip, if any. marked sets ended, so that the trip is not written again: its
-    // arrival and the grace period passed by the watch's clock, or the backend has none. A trip
-    // ended unmarked (the watch unpaired) is written again when fetched. Nothing to do when that
+    // ends the stored trip, if any. marked sets ended, so that the trip is not written again: only
+    // when its arrival and the grace period have passed by the watch's clock. A trip ended unmarked
+    // (the backend has none, another too large to store, the watch unpaired) is written whole again
+    // when fetched, since a companion may make it active again. Nothing to do when that
     // trip is already marked ended, or when null or unmarked finds no trip stored. NOT_STORED when a
     // write could not be made: the caller tries again.
     function end(now as Number, header as Dictionary<String, Number or String>?, marked as Boolean) as Number {
@@ -221,6 +229,7 @@ class TripStore {
     private function readIndex() as Void {
         var v = shelf.get(TripValues.INDEX);
         outdated = false;
+        _older = false;
         _unknown = false;
         if (v == null) {
             index = {"g" => 0, "n" => 0, "m" => 0} as Dictionary<String, Object>;
@@ -243,7 +252,8 @@ class TripStore {
             index.remove("ended");
         }
         var version = index.get("v");
-        outdated = count("n") > 0 && version instanceof Number && version != Trip.VERSION;
+        outdated = count("n") > 0 && version instanceof Number && version > Trip.VERSION;
+        _older = count("n") > 0 && version instanceof Number && version < Trip.VERSION;
     }
 
     // The values of the index's generation joined into a timeline: values of the same leg join their

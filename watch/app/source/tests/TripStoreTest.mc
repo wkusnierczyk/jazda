@@ -206,13 +206,14 @@ module TripStoreTest {
     }
 
     // A single stop with every string at its longest in Latin letters of two bytes is stored, alone in
-    // its value (about 490 bytes by the estimate); one in three-byte characters is too large.
+    // its value (514 bytes by the estimate); one in three-byte characters is too large.
     (:test)
     function theLongestStopAndOneTooLarge(logger as Logger) as Boolean {
         var t = longest("é", "é");
         var parts = TripValues.plan(t);
         Test.assertMessage(parts != null && parts.size() == 2 && parts[0][2] == 1, "one stop a value");
-        Test.assertMessage(TripValues.LEG_BYTES + 16 + 128 + TripValues.STOP_BYTES + 128 + 8 <= TripValues.VALUE_MOST, "within");
+        var est = Probe.estimate(TripValues.value(t, (parts as Array<[Number, Number, Number]>)[0], 1));
+        Test.assertMessage(est == 514 && est <= TripValues.VALUE_MOST, "514 within, not " + est);
         return TripValues.plan(longest("€", "€")) == null;
     }
 
@@ -503,7 +504,7 @@ module TripStoreTest {
         Test.assertMessage("lowMemory".equals(code(st)) && rev(loaded()) == 14, "kept, low memory");
         shelf.reported = -1;
         Test.assertEqual(st.write(long(65), NOW + 120), TripStore.NOT_STORED);
-        var ok = "tooLarge".equals(code(st)) && loaded() == null && reopen().isEnded("t_8f2c");
+        var ok = "tooLarge".equals(code(st)) && loaded() == null && !reopen().isEnded("t_8f2c");
         clear();
         return ok;
     }
@@ -568,7 +569,8 @@ module TripStoreTest {
     }
 
     // A trip too large is not stored: recorded, and another trip stored before it ended, so that the
-    // watch shows no trip rather than the wrong one.
+    // watch shows no trip rather than the wrong one; unmarked, so that trip is written again when it
+    // is made active again.
     (:test)
     function aTripTooLargeIsNotStored(logger as Logger) as Boolean {
         clear();
@@ -576,7 +578,9 @@ module TripStoreTest {
         st.write(fixture(Rez.JsonData.transfer), NOW);
         Test.assertEqual(st.write(long(65), NOW + 60), TripStore.NOT_STORED);
         Test.assertMessage("tooLarge".equals(code(st)) && "tooLarge".equals(code(reopen())), "recorded");
-        var ok = loaded() == null && st.isEnded("t_8f2c");
+        Test.assertMessage(loaded() == null && !st.isEnded("t_8f2c"), "ended, unmarked");
+        Test.assertEqual(st.write(fixture(Rez.JsonData.transfer), NOW + 120), TripStore.STORED);
+        var ok = same(loaded(), fixture(Rez.JsonData.transfer));
         clear();
         return ok;
     }
@@ -651,6 +655,23 @@ module TripStoreTest {
         s.attach(new TripStore(new Shelf()), NOW);
         clear();
         return ok && s.status(NOW) == Session.OUTDATED;
+    }
+
+    // A stored trip of an earlier format, left by an older build: no trip, no word of updating, and
+    // the next write is whole even for the same revision.
+    (:test)
+    function anEarlierStoredFormatIsRewritten(logger as Logger) as Boolean {
+        clear();
+        new TripStore(new Shelf()).write(fixture(Rez.JsonData.direct), NOW);
+        var i = Storage.getValue(TripValues.INDEX) as Dictionary<String, Object>;
+        i.put("v", 0);
+        Storage.setValue(TripValues.INDEX, i as Storage.ValueType);
+        var st = new TripStore(new Shelf());
+        Test.assertMessage(st.load() == null && !st.outdated && st.repair, "no trip, repair");
+        Test.assertEqual(st.write(fixture(Rez.JsonData.direct), NOW + 60), TripStore.STORED);
+        var ok = st.shelf.writes > 1 && same(loaded(), fixture(Rez.JsonData.direct));
+        clear();
+        return ok;
     }
 
     // An index that is not one counts as none, its generation kept when it has one, and both sets
@@ -806,25 +827,23 @@ module TripStoreTest {
         return ok;
     }
 
-    // Session: no active trip ends the trip shown, which need not be the one stored; one that cannot be
-    // stored is tried again, and the trip is not shown again meanwhile.
+    // Session: no active trip ends the stored trip unmarked, tried again while it cannot be written;
+    // the same trip made active again is shown and stored again.
     (:test)
-    function noTripEndsTheTripShown(logger as Logger) as Boolean {
+    function noTripEndsUnmarked(logger as Logger) as Boolean {
         clear();
         var shelf = new TestShelf();
         var s = new Session("jz1.sample.secret", null, null, null, NOW);
         s.attach(new TripStore(shelf), NOW);
         answer(s, NOW, {"timeline" => fixture(Rez.JsonData.transfer), "refreshAt" => NOW + 60});
         shelf.reported = TripValues.MARGIN - 1;
-        answer(s, NOW + 75, {"timeline" => fixture(Rez.JsonData.direct), "refreshAt" => NOW + 120});
-        answer(s, NOW + 135, {"timeline" => null, "refreshAt" => NOW + 180});
-        Test.assertMessage(rev(loaded()) == 14, "not yet ended");
-        answer(s, NOW + 195, {"timeline" => fixture(Rez.JsonData.direct), "refreshAt" => NOW + 240});
-        Test.assertMessage(s.trip == null, "not shown again");
+        answer(s, NOW + 75, {"timeline" => null, "refreshAt" => NOW + 120});
+        Test.assertMessage(s.trip == null && rev(loaded()) == 14, "not shown, not yet ended");
         shelf.reported = -1;
-        s.expire(NOW + 240);
-        var st = reopen();
-        var ok = st.isEnded("t_3c51") && !st.isEnded("t_8f2c") && loaded() == null;
+        s.expire(NOW + 100);
+        Test.assertMessage(loaded() == null && !reopen().isEnded("t_8f2c"), "ended, unmarked");
+        answer(s, NOW + 135, {"timeline" => fixture(Rez.JsonData.transfer), "refreshAt" => NOW + 180});
+        var ok = s.trip != null && same(loaded(), fixture(Rez.JsonData.transfer));
         clear();
         return ok;
     }

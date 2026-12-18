@@ -179,14 +179,11 @@ class Session {
         }
     }
 
-    // Asks the store to end a trip (TripStore.end), and keeps asking at each wake until it has. A
-    // marked end of whatever is stored (header null) ends the trip shown instead, when there is one:
-    // the store may hold another, if the shown one's write failed. Neither replaces a marked end still
-    // waiting, which an unmarked one would weaken and a null header would point elsewhere.
+    // Asks the store to end a trip (TripStore.end), and keeps asking at each wake until it has: marked,
+    // the trip of header (ended by the clock), which need not be the one stored, or unmarked, the
+    // stored one (header null). An unmarked end does not replace a marked one still waiting, which it
+    // would weaken.
     private function endTrip(now as Number, header as Dictionary<String, Number or String>?, marked as Boolean) as Void {
-        if (header == null && marked) {
-            header = index;
-        }
         if (_ending && _endMarked && (header == null || !marked)) {
             retryEnd(now);
             return;
@@ -369,8 +366,9 @@ class Session {
             var t = d.get("timeline");
             var kind = t == null ? Trip.BAD : Trip.check(t);
             if (t == null || kind == Trip.OUTDATED) {
+                // Unmarked: a companion may make the same trip active again (docs/api.md).
                 if (t == null) {
-                    endTrip(now, null, true);
+                    endTrip(now, null, false);
                 }
                 dropTrip();
                 noTrip = t == null;
