@@ -1,15 +1,16 @@
 # Development
 
-How the repository is laid out, how it is versioned, and how each tier builds and tests. The tiers are those of [`architecture.md`](architecture.md); this page says where each lives and what runs it.
+How the repository is laid out, how it is versioned, and how each tier builds and tests. The tiers are those of [`architecture.md`](architecture.md), with the companions split into the web app and the Android app; this page says where each lives and what runs it.
 
 ## Layout
 
-One public repository holds every tier. Each tier is a directory with its own toolchain and is built from inside it; they share only the timeline contract and the version.
+One public repository holds every tier. Each tier is a directory with its own toolchain and is built from inside it; they share only the timeline contract, the version and, for the npm tiers, the Node.js version.
 
 ```text
 jazda/
 ├── VERSION              the one version of the whole repository, MAJOR.MINOR.PATCH
 ├── CHANGELOG.md         one section per release
+├── .nvmrc               the Node.js version of the npm tiers and CI
 ├── contract/            the trip timeline, shared by every tier (#10)
 │   ├── timeline.schema.json
 │   └── fixtures/        sample timelines, invented times
@@ -23,11 +24,11 @@ jazda/
 └── .github/             CI (#19) and issue templates (#14)
 ```
 
-- **`contract/`** is the one shared directory: the schema of the trip timeline and the sample timelines (#10). The backend's tests check that what it produces matches them; the watch's tests parse them. A change there changes both ends in the same pull request, and CI runs every tier that reads it.
-- **Tier-local test data** stays in the tier: recorded open data responses in `backend/`, the watch's own cases in `watch/app/`.
+- **`contract/`** is the one shared directory: the schema of the trip timeline and the sample timelines (#10). The backend's tests check that what it produces matches them; the watch's tests parse them. A Connect IQ test build cannot read files at run time, so `make test` copies the fixtures into a gitignored, test-only directory inside `watch/app/` and compiles them in; their form there (JSON resources or generated source) is #10's. A change to `contract/` changes both ends in the same pull request, and CI, which runs every tier on every push, tests both.
+- **Tier-local test data** stays in the tier: open data responses in `backend/`, edited into samples with invented times and no one's real trips, the watch's own cases in `watch/app/`.
 - **`watch/face/`** gets its own manifest, jungle and Makefile, with the same targets as the app's, when the face starts. Code both watch tiers would use is placed when the face starts, not before.
 - **`android/`** is built with Gradle when it starts; what it does is #7's.
-- No tier imports another's source. The tiers meet only at the backend's HTTP interface and the timeline.
+- No tier imports another's source. The tiers meet at the backend's HTTP interface and the timeline, and on the devices at complications (app to face) and Connect IQ Mobile SDK messages (Android app to watch app).
 
 ## One version
 
@@ -55,7 +56,7 @@ Everything runs on macOS, the owner's machine. CI runs on Linux and runs the bui
 | `watch/app` | Connect IQ SDK, `make` | `make build` | `make test` | `make sim`, `make run`, `make sideload` |
 | `backend` | Node.js, npm, Wrangler | `npm run build` | `npm test` | `npm run dev`; `npm run deploy`, the owner's |
 | `web` | Node.js, npm | `npm run build` | `npm test` | `npm run dev` |
-| `watch/face` | as `watch/app` | the same targets | | |
+| `watch/face` | as `watch/app`, when the face starts | | | |
 | `android` | Gradle | `./gradlew assembleDebug` | `./gradlew test` | installing on a phone |
 
 Each command runs from the tier's directory.
@@ -63,9 +64,9 @@ Each command runs from the tier's directory.
 ### The watch tiers
 
 - **The SDK** is the one the SDK manager has selected: the `Makefile` reads its path from `~/Library/Application Support/Garmin/ConnectIQ/current-sdk.cfg` and never pins a version. Elsewhere, `SDK_BIN=<sdk>/bin` is given on the command line.
-- **The developer key** is given as `DEV_KEY` and is never in the repository. CI signs with a throwaway key made for the run.
-- **Targets:** `build` (one product, `DEVICE=`), `sim` (start the simulator), `run` (build and run in it), `test` (the unit tests in the simulator), `sideload` (onto a watch plugged in over USB), `clean`, `help`. The products are those of #8.
-- **In CI** one product of each family is built, and the unit tests run under a virtual display in the owner's Connect IQ tester image (simulator and device definitions included), pinned by digest. The same image runs on macOS under Docker, to reproduce a CI failure.
+- **The developer key** is never in the repository: the `Makefile`'s default points outside the checkout, and `DEV_KEY=` overrides it. CI signs with a throwaway key made for the run.
+- **Targets:** `build` (one product, `DEVICE=`), `sim` (start the simulator), `run` (build and run in it), `test` (the unit tests in the simulator), `sideload` (onto a watch plugged in over USB), `export` (the store bundle, every product, `monkeyc -e`), `clean`, `help`. The products are those of #8.
+- **In CI** one product of each family is built, and the unit tests run under a virtual display in the owner's Connect IQ tester image (simulator and device definitions included), pinned by digest; the image is private, and its package grants this repository read access. CI also builds the store bundle, so that it never first fails on release day. The same image runs on macOS under Docker, to reproduce a CI failure.
 
 ### The npm tiers
 
@@ -78,7 +79,7 @@ Each command runs from the tier's directory.
 
 | Runs on | What |
 |:--|:--|
-| Linux runner | `npm ci`, `npm run build`, `npm test` for `backend` and `web`; the version check |
-| Linux, in the tester image | `make build` for one product of each watch family, `make test` |
+| Linux runner | `npm ci`, `npm run lint`, `npm run build`, `npm test` for `backend` and `web`; the version check |
+| Linux, in the tester image | `make build` for one product of each watch family; `make test` on the epix 2 Pro and the fenix 7X; `make export` |
 | Linux runner, once `android/` exists | `./gradlew assembleDebug`, `./gradlew test` |
 | Not in CI | the simulator's window, sideloading, the backend's deploy, anything that needs the API key |
