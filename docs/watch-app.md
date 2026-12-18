@@ -17,7 +17,7 @@ The token, the device id, and while pairing the code and its claim secret are sm
 While the app is open it reads `GET /api/trips/active`, one request at a time, each timed from the answer before (`source/Cadence.mc`, `source/Session.mc`):
 
 - at launch, and at once after pairing;
-- after an answer, at `refreshAt` plus 15 s, but no sooner than 30 s and no later than 5 minutes after it; without `refreshAt` (no active trip, a trip that has arrived), 5 minutes after it;
+- after an answer, at `refreshAt` plus 15 s, but no sooner than 30 s and no later than 5 minutes after it; with a trip or with none (the backend gives `refreshAt` in every answer, now plus its idle interval of 5 minutes with no trip or after the arrival); without a usable `refreshAt` (missing, not a number, or before 2020), 5 minutes after it;
 - after a failure, 30 s, then 60, 120 and 240 s for each further failure in a row, then every 5 minutes; a `429` starts at 60 s. Every status but `200` and `401` is a failure, the system's own negative codes and `Communications.UNKNOWN_ERROR` (0) included, and so is a `200` whose body is not the read's answer or whose timeline is not one the app can read;
 - never while `System.getDeviceSettings().connectionAvailable` is false, which it reads every 30 s and before each request; the request due goes at the first reading that is true.
 

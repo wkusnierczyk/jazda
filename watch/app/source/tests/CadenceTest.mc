@@ -24,8 +24,8 @@ module CadenceTest {
         return Cadence.afterAnswer(NOW, NOW - 100000) == NOW + 30;
     }
 
-    // A refreshAt far ahead: before the monitored span, or the backend's idle interval with no trip
-    // (#76). The app still looks every 5 minutes.
+    // A refreshAt far ahead: before the monitored span, or a lengthened idle interval (with no trip,
+    // or after the arrival). The app still looks every 5 minutes.
     (:test)
     function noLaterThan5Minutes(logger as Logger) as Boolean {
         Test.assertEqual(Cadence.afterAnswer(NOW, NOW + 286), NOW + 300);
@@ -35,7 +35,7 @@ module CadenceTest {
         return Cadence.afterAnswer(NOW, NOW + 3600) == NOW + 300;
     }
 
-    // No refreshAt: no active trip, or the trip has arrived.
+    // No usable refreshAt in the answer.
     (:test)
     function withoutRefreshAtEvery5Minutes(logger as Logger) as Boolean {
         return Cadence.afterAnswer(NOW, null) == NOW + 300;

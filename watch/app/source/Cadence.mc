@@ -17,8 +17,8 @@ module Cadence {
     const RATE_LIMITED = 429;
 
     // The next fetch after an answer received at now: at refreshAt plus LANDING, between SOONEST and
-    // LATEST after the answer; LATEST after it when the answer has no refreshAt (no active trip, or a
-    // trip that has arrived, from a backend that leaves it out there).
+    // LATEST after the answer; LATEST after it when the answer has no usable refreshAt (missing, not a
+    // number, or outside the contract's times): the backend gives one in every answer, a trip or none.
     function afterAnswer(now as Number, refreshAt as Number?) as Number {
         if (refreshAt == null) {
             return now + LATEST;
