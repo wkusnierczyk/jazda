@@ -123,10 +123,11 @@ export const REFRESH_BACKOFF = { base: MINUTE, max: 15 * MINUTE } as const;
 
 /**
  * The watch's pace outside the monitored span (docs/architecture.md, *The watch's fetches and the
- * data's age*): the watch's read gives `refreshAt` this long after the read when no refresh of the
- * monitor is due sooner: before the span (capped at its start), after the arrival, and with no
- * active trip. The face fetches at it, so it lives here to be slowed (at night, or for battery,
- * #36) without a watch release; the face clamps it to 5 to 30 minutes after its last run.
+ * data's age*): the watch's read gives `refreshAt` this long after the read with no active trip,
+ * after the arrival (or when the monitor's next try falls at or past it), and before the span
+ * unless the span's start or the monitor's alarm comes sooner. The face fetches at it, so it
+ * lives here to be slowed (at night, or for battery, #36) without a watch release; the face
+ * clamps it to 5 to 30 minutes after its last run.
  */
 export const IDLE_INTERVAL_MS = 5 * MINUTE;
 

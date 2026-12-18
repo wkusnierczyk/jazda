@@ -372,6 +372,17 @@ describe("the monitor's refresh", () => {
     expect((await read(watch)).refreshAt).toBe((at("05:44") + 30_000) / 1000);
   });
 
+  it("gives the alarm before the span when a change awaits confirmation there", async () => {
+    vi.setSystemTime(at("05:50"));
+    const { trip, watch } = await storedTrip();
+    // A refresh in the span finds the first ride 20 minutes later than recorded, which misses the
+    // transfer: a change to confirm within a minute, while the span now starts at 06:04.
+    await runAlarm(trip.id, "05:55", () => xmlResponse(refineLater(20)));
+    expect(await alarmOf(trip.id)).toBe(at("05:56"));
+    vi.setSystemTime(at("05:55") + 10_000);
+    expect((await read(watch)).refreshAt).toBe(at("05:56") / 1000);
+  });
+
   it("sets its next alarm even when the refresh throws", async () => {
     const { trip } = await storedTrip();
     const store = vi.spyOn(Trip.prototype as unknown as { store: () => void }, "store");
