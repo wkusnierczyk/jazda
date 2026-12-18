@@ -91,6 +91,13 @@ class Session {
     var index as Dictionary<String, Number or String>?;
     // Where the trip is stored; null when nothing is (the unit tests that do not need it).
     var store as TripStore?;
+    // An end the store could not write yet (TripStore.end's arguments), tried again at every wake
+    // until it is, unless a trip is written meanwhile; and the trip ended by the clock in this
+    // session, not shown again whether or not its end is stored.
+    private var _ending as Boolean = false;
+    private var _endHeader as Dictionary<String, Number or String>?;
+    private var _endMarked as Boolean = false;
+    private var _endedId as String?;
     // Whether an answer to the trip's read has come since the app paired or started, and what it said
     // when there was no trip to show.
     var answered as Boolean = false;
@@ -160,13 +167,37 @@ class Session {
     }
 
     // The trip ends by the watch's clock, Trip.GRACE after its last expected arrival, whether or not an
-    // answer says so: it is no longer shown, and the store ends it.
+    // answer says so: it is no longer shown, and the store ends it, marked, whether it holds this trip
+    // or not. An end the store could not write before is tried again first.
     function expire(now as Number) as Void {
+        retryEnd(now);
         var i = index;
         if (i != null && Trip.isOver(i.get("spanTo") as Number, now)) {
             dropTrip();
             noTrip = true;
-            endStored(now);
+            endTrip(now, i, true);
+        }
+    }
+
+    // Asks the store to end a trip (TripStore.end), and keeps asking at each wake until it has.
+    private function endTrip(now as Number, header as Dictionary<String, Number or String>?, marked as Boolean) as Void {
+        if (header != null && marked) {
+            _endedId = header.get("tripId") as String;
+        }
+        _ending = true;
+        _endHeader = header;
+        _endMarked = marked;
+        retryEnd(now);
+    }
+
+    private function retryEnd(now as Number) as Void {
+        var st = store;
+        if (!_ending) {
+            return;
+        }
+        if (st == null || st.end(now, _endHeader, _endMarked) != TripStore.NOT_STORED) {
+            _ending = false;
+            _endHeader = null;
         }
     }
 
@@ -315,7 +346,7 @@ class Session {
             pairedWith = null;
             forgetPairing();
             dropTrip();
-            endStored(now);
+            endTrip(now, null, false);
             answered = false;
             unpaired = true;
             succeed(now);
@@ -330,7 +361,7 @@ class Session {
             if (t == null || kind == Trip.OUTDATED) {
                 dropTrip();
                 if (t == null) {
-                    endStored(now);
+                    endTrip(now, null, true);
                 }
                 noTrip = t == null;
                 outdated = t != null;
@@ -341,20 +372,23 @@ class Session {
             if (kind == Trip.OK) {
                 var timeline = t as Dictionary<String, Object?>;
                 var st = store;
+                var tripId = timeline.get("tripId") as String;
                 var over = Trip.isOver(Trip.span(timeline)[1], now);
-                if (over || (st != null && st.isEnded(timeline.get("tripId") as String))) {
+                if (over || tripId.equals(_endedId) || (st != null && st.isEnded(tripId))) {
                     // Ended by the watch's clock, now or before: not shown, and not stored again.
                     dropTrip();
                     if (over) {
-                        endStored(now);
+                        endTrip(now, Trip.index(timeline, null, now), true);
                     }
                     noTrip = true;
                 } else {
                     index = Trip.index(timeline, index, now);
                     trip = timeline;
                     noTrip = false;
-                    if (st != null) {
-                        st.write(timeline, now);
+                    // A trip written supersedes an end still waiting to be stored.
+                    if (st != null && st.write(timeline, now) == TripStore.STORED) {
+                        _ending = false;
+                        _endHeader = null;
                     }
                 }
                 outdated = false;
@@ -378,12 +412,6 @@ class Session {
         index = null;
     }
 
-    private function endStored(now as Number) as Void {
-        var st = store;
-        if (st != null) {
-            st.end(now);
-        }
-    }
 
     private function succeed(next as Number) as Void {
         step = 0;

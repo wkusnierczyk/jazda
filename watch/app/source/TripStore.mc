@@ -33,6 +33,12 @@ class TripStore {
     var repair as Boolean = false;
     // Whether the stored trip is in a format version this app does not know.
     var outdated as Boolean = false;
+    // Whether the index read was not one: until the next switch, either set may hold up to
+    // TripValues.MOST values, so that switch bounds the set it leaves at that.
+    private var _unknown as Boolean = false;
+
+    // The largest generation an index read may have, so that raising it never overflows a Number.
+    const G_MOST = 0x3fffffff;
 
     function initialize(shelf as Shelf) {
         self.shelf = shelf;
@@ -49,9 +55,12 @@ class TripStore {
         _faultStored = f != null;
         fault = null;
         if (f instanceof Dictionary) {
-            var d = f as Dictionary<String, Object>;
-            if (!("writing".equals(d.get("code")) && same(d.get("g"), index.get("g")))) {
-                fault = d;
+            var d = f as Dictionary<String, Object?>;
+            var code = d.get("code");
+            // Another build's record, without a code, is not shown; the next write that completes
+            // deletes it all the same.
+            if (code instanceof String && !("writing".equals(code) && same(d.get("g"), index.get("g")))) {
+                fault = d as Dictionary<String, Object>;
             }
         }
         for (var i = 0; i < 2; i++) {
@@ -88,7 +97,7 @@ class TripStore {
         if (mine && isTrue(index.get("ended"))) {
             return ENDED;
         }
-        if (mine && !repair && same(rev, index.get("rev"))) {
+        if (mine && !repair && count("n") > 0 && same(rev, index.get("rev"))) {
             var h = copy(index);
             h.put("fetchedAt", t.get("fetchedAt") as Number);
             if (!put(TripValues.INDEX, h, count("g"), rev, now)) {
@@ -102,7 +111,7 @@ class TripStore {
         var parts = TripValues.plan(t);
         if (parts == null) {
             if (!mine) {
-                end(now);
+                end(now, null, true);
             }
             record("tooLarge", count("g") + 1, rev, now);
             return NOT_STORED;
@@ -124,16 +133,36 @@ class TripStore {
         return commit(t, parts, h, now);
     }
 
-    // Ends the stored trip (its arrival and the grace period passed by the watch's clock, the backend
-    // has none, or the watch was unpaired): a new generation of no values, the index keeping the ended
-    // trip's header, with ended set. Nothing to do when no trip is stored.
-    function end(now as Number) as Number {
-        if (count("n") == 0) {
-            return STORED;
+    // Ends a trip: a new generation of no values, the index keeping the ended trip's header. header is
+    // that trip's (Trip.index), which need not be the one stored (its write may have failed); null
+    // ends the stored trip, if any. marked sets ended, so that the trip is not written again: its
+    // arrival and the grace period passed by the watch's clock, or the backend has none. A trip
+    // ended unmarked (the watch unpaired) is written again when fetched. Nothing to do when that
+    // trip is already marked ended, or when null or unmarked finds no trip stored. NOT_STORED when a
+    // write could not be made: the caller tries again.
+    function end(now as Number, header as Dictionary<String, Number or String>?, marked as Boolean) as Number {
+        var h;
+        if (header == null || !marked) {
+            if (count("n") == 0) {
+                return STORED;
+            }
+            h = copy(index);
+        } else {
+            if (isEnded(header.get("tripId") as String)) {
+                return STORED;
+            }
+            h = {} as Dictionary<String, Object>;
+            var keys = header.keys();
+            for (var i = 0; i < keys.size(); i++) {
+                h.put(keys[i], header.get(keys[i]) as Number or String);
+            }
+        }
+        if (marked) {
+            h.put("ended", true);
+        } else {
+            h.remove("ended");
         }
         shelf.begin();
-        var h = copy(index);
-        h.put("ended", true);
         return commit(null, [] as Array<[Number, Number, Number]>, h, now);
     }
 
@@ -175,29 +204,35 @@ class TripStore {
         // 7. The switch, one value.
         h.put("g", g);
         h.put("n", n);
-        h.put("m", count("n"));
+        h.put("m", _unknown ? TripValues.MOST : count("n"));
         if (!put(TripValues.INDEX, h, g, rev, now)) {
             return NOT_STORED;
         }
         index = h;
+        _unknown = false;
         // 8.
         done();
         return STORED;
     }
 
-    // Reads the index; one that is not an index (another build's, a damaged one) counts as none, with
-    // the other set taken as full, so the next write trims it.
+    // Reads the index. One that is not an index (another build's, a damaged one) counts as none, its
+    // generation kept when it has one, with both sets taken as full, so that the next two writes trim
+    // them. A generation reused after a lost index is harmless here: a reader takes only the n values
+    // the switch to it wrote, and the app is the store's one writer.
     private function readIndex() as Void {
         var v = shelf.get(TripValues.INDEX);
         outdated = false;
+        _unknown = false;
         if (v == null) {
             index = {"g" => 0, "n" => 0, "m" => 0} as Dictionary<String, Object>;
             return;
         }
         var d = v instanceof Dictionary ? v as Dictionary<String, Object> : null;
-        if (d == null || !bounded(d.get("g"), 0x7fffffff) || !bounded(d.get("n"), TripValues.MOST)
+        var g = d != null && bounded(d.get("g"), G_MOST) ? d.get("g") as Number : 0;
+        if (d == null || !bounded(d.get("g"), G_MOST) || !bounded(d.get("n"), TripValues.MOST)
                 || !bounded(d.get("m"), TripValues.MOST)) {
-            index = {"g" => 0, "n" => 0, "m" => TripValues.MOST} as Dictionary<String, Object>;
+            index = {"g" => g, "n" => 0, "m" => TripValues.MOST} as Dictionary<String, Object>;
+            _unknown = true;
             return;
         }
         index = d;
