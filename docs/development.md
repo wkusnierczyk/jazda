@@ -34,7 +34,7 @@ jazda/
 The repository has one version, and a release names one state of every tier, the timeline contract included.
 
 - **Where it is written:** `VERSION` at the top, one line, `MAJOR.MINOR.PATCH`. The tag is `v` and that version, on `main`; `CHANGELOG.md` has a section `## MAJOR.MINOR.PATCH -- YYYY-MM-DD` for it.
-- **How each tier carries it:** each tier's own version field holds the same string, so that each tier's tools see it. A check fails CI when any differs from `VERSION`, Android's `versionCode` included (#19).
+- **How each tier carries it:** each tier's own version field holds the same string, so that each tier's tools see it; Android's `versionCode` is the one number, computed from it. A check fails CI when a field differs from `VERSION`, or the `versionCode` from its formula (#19).
 
   | Tier | Field |
   |:--|:--|
@@ -42,7 +42,7 @@ The repository has one version, and a release names one state of every tier, the
   | Backend, web app | `version` in the tier's `package.json` |
   | Android app | `versionName` in its Gradle build, and `versionCode` = `MAJOR` × 10000 + `MINOR` × 100 + `PATCH`, so `MINOR` and `PATCH` stay below 100 |
 
-- **Who changes it:** only the release's last pull request, `[DOCS] Release as X.Y.Z`, which sets every field and adds the `CHANGELOG.md` section. Until the first release every field reads `0.0.0`; the first scaffold to land adds `VERSION`. No field is ever ahead of the tag.
+- **Who changes it:** only the release's last pull request, `[DOCS] Release as X.Y.Z`, which sets every field and adds the `CHANGELOG.md` section. Until the first release every version string reads `0.0.0`; the first scaffold to land adds `VERSION`. No field is ever ahead of the tag.
 - **The watch's version is a repository record.** Neither the store nor the watch reads the manifest's `version`, and an app has no call that returns its own version: a build that shows it on the watch writes it into a string resource at build time. The store's version is free text typed at upload, and is typed exactly as `VERSION`. If editions come (#6), every edition's manifest carries the one version too.
 - **The version names a state; it does not make running tiers match.** The backend is deployed when it is ready, and a watch updates from the store when it does, so tiers of different releases meet in use. The format version inside the timeline (#10) is what lets each end tell which shape it is reading.
 
