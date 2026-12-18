@@ -14,6 +14,7 @@ Design phase. No code yet. Built first for one user's own trips, and open source
 |:--|:--|
 | [`docs/vision.md`](docs/vision.md) | The promise, the moments of a trip, priorities, scope |
 | [`docs/trip-timeline.md`](docs/trip-timeline.md) | The one data object every tier renders |
+| [`contract/`](contract/README.md) | The trip timeline's schema and sample timelines, shared by every tier |
 | [`docs/architecture.md`](docs/architecture.md) | Tiers, communication paths, storage, compute, reliability, security |
 | [`docs/ticket-qr.md`](docs/ticket-qr.md) | Whether a ticket QR code can be shown on the watch |
 | [`docs/decisions.md`](docs/decisions.md) | Decisions taken and decisions still open |

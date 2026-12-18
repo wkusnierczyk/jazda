@@ -1,0 +1,16 @@
+{
+  "name": "jazda-tools",
+  "private": true,
+  "description": "Repository checks that need Node.js: the trip timeline contract.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "check-contract": "node check-contract.mjs"
+  },
+  "devDependencies": {
+    "ajv": "8.17.1"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

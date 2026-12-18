@@ -11,7 +11,7 @@ jazda/
 ├── VERSION              the one version of the whole repository, MAJOR.MINOR.PATCH
 ├── CHANGELOG.md         one section per release
 ├── .nvmrc               the Node.js version of the npm tiers and CI
-├── tools/               repository scripts: check-version.sh, the version check
+├── tools/               repository scripts: check-version.sh, the version check; check-contract.mjs, the contract check
 ├── contract/            the trip timeline, shared by every tier (#10)
 │   ├── timeline.schema.json
 │   └── fixtures/        sample timelines, invented times
@@ -27,7 +27,7 @@ jazda/
 
 `watch/face/` and `android/` are not created until their scaffolds; the tree shows where they go.
 
-- **`contract/`** is the one shared directory: the schema of the trip timeline and the sample timelines (#10). The backend's tests produce them and fail when its output differs from what is committed; the watch's tests parse them. How they are regenerated is #10's. A Connect IQ test build cannot read files at run time, so `make test` copies the fixtures into a gitignored, test-only directory inside `watch/app/` and compiles them in; their form there (JSON resources or generated source) is #10's. A change to `contract/` changes both ends in the same pull request, and CI, which runs every tier on every push, tests both.
+- **`contract/`** is the one shared directory: the schema of the trip timeline and the sample timelines (#10, [`contract/README.md`](../contract/README.md)). The backend's tests produce them and fail when its output differs from what is committed, and an npm script in `backend/` rewrites them; until the backend's OJP compaction exists (#20) they are written by hand. The watch's tests parse them. A Connect IQ test build cannot read files at run time, so `make test` copies the fixtures into a gitignored, test-only directory inside `watch/app/` and compiles them in as `jsonData` resources, one per fixture. A change to `contract/` changes both ends in the same pull request, and CI, which runs every tier on every push, tests both. `tools/check-contract.mjs` checks the fixtures against the schema, with Node.js and one package, Ajv: `cd tools && npm ci && npm run check-contract`.
 - **Tier-local test data** stays in the tier: open data responses in `backend/`, edited into samples with invented times and no one's real trips, the watch's own cases in `watch/app/`.
 - **`watch/face/`** gets its own manifest, jungle and Makefile, with the same targets as the app's, when the face starts. Monkey C both watch tiers use then goes in a directory of its own under `watch/`, which both jungles read; not before.
 - **`android/`** is built with Gradle when it starts; what it does is #7's.
@@ -83,7 +83,7 @@ Each command runs from the tier's directory.
 
 | Runs on | What |
 |:--|:--|
-| Linux runner | `npm ci`, `npm run lint`, `npm run build`, `npm test` for `backend` and `web`; the version check |
+| Linux runner | `npm ci`, `npm run lint`, `npm run build`, `npm test` for `backend` and `web`; the version check; `npm ci` and `npm run check-contract` in `tools/` |
 | Linux, in the tester image | `make build` for one product of each watch family; `make test` on the epix 2 Pro and the fenix 7X; `make export` |
 | Linux runner, once `android/` exists | `./gradlew assembleDebug`, `./gradlew test` |
 | Not in CI | the simulator's window, sideloading, the signed store bundle, the backend's deploy and its Cloudflare credentials, anything that needs the API key |
