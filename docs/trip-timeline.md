@@ -52,7 +52,7 @@ Every field is required unless marked optional. A reader ignores a field it does
 | `v` | integer | The format version, 1. See *Versions* |
 | `tripId` | string | The backend's id of the trip, opaque to readers |
 | `rev` | integer | The revision, raised by one whenever anything but `fetchedAt` changes: the same `tripId` and `rev` mean the same legs |
-| `fetchedAt` | time | When the backend last fetched the trip from open data. The data age the watch shows is the clock minus `fetchedAt`, so it keeps growing while the backend serves its last good timeline |
+| `fetchedAt` | time | When the backend last fetched the trip from open data. The data age the watch shows is the clock minus `fetchedAt`, so it keeps growing while the backend serves its last good timeline. When the watch fetches, and when the age counts as old on each tier: [`architecture.md`](architecture.md), *The watch's fetches and the data's age* |
 | `legs` | array | The legs, in the order they are travelled; at least one is a ride, which gives the trip its times |
 
 **A walk** (`"kind": "walk"`)
