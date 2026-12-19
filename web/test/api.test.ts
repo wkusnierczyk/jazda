@@ -98,6 +98,31 @@ describe("createApi", () => {
     });
   });
 
+  it("turns a body that is not JSON into an ApiError with the answer's status", async () => {
+    const { fetch } = fakeFetch(() => new Response("<html>", { status: 200 }));
+    const error: unknown = await createApi({ baseUrl: "", fetch })
+      .health()
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 200 });
+  });
+
+  it("turns a body cut off midway into an ApiError with the answer's status", async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"status":'));
+        controller.error(new TypeError("network error"));
+      },
+    });
+    const { fetch } = fakeFetch(() => new Response(body, { status: 200 }));
+    const error: unknown = await createApi({ baseUrl: "", fetch })
+      .health()
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 200 });
+    expect((error as ApiError).message).toMatch(/^unreadable answer: /);
+  });
+
   it("reports no answer as status 0", async () => {
     const fetch = (() => Promise.reject(new TypeError("Failed to fetch"))) as typeof globalThis.fetch;
     await expect(createApi({ baseUrl: "", fetch }).health()).rejects.toMatchObject({

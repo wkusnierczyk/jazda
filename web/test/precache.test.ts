@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { inject, listFiles, PLACEHOLDER, precached, precacheFor } from "../build/precache";
+import { assertClassicScript, inject, listFiles, PLACEHOLDER, precached, precacheFor } from "../build/precache";
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 
@@ -14,8 +14,8 @@ describe("precacheFor", () => {
     { path: "assets/index-abc.js.map", content: bytes("map") },
   ];
 
-  it("lists every built file but the worker and source maps, sorted", () => {
-    expect(precacheFor(files).files).toEqual(["assets/index-abc.js", "index.html"]);
+  it("lists every built file but the worker and source maps, the page as the root", () => {
+    expect(precacheFor(files).files).toEqual(["assets/index-abc.js", "./"]);
     expect(precached("sw.js")).toBe(false);
     expect(precached("manifest.webmanifest")).toBe(true);
   });
@@ -49,6 +49,25 @@ describe("inject", () => {
   it("refuses a worker without the placeholder, or with it twice", () => {
     expect(() => inject("var p=1;", precache)).toThrow("found it 0 times");
     expect(() => inject(`${PLACEHOLDER};${PLACEHOLDER}`, precache)).toThrow("found it 2 times");
+  });
+});
+
+describe("assertClassicScript", () => {
+  it("passes a classic script", () => {
+    expect(() => {
+      assertClassicScript('self.addEventListener("fetch",()=>{});var p={"files":[]};');
+    }).not.toThrow();
+  });
+
+  it.each([
+    'import { x } from "./x.js";',
+    "export const x = 1;",
+    "console.log(import.meta.url);",
+    "self.x = (;",
+  ])("refuses %s", (source) => {
+    expect(() => {
+      assertClassicScript(source);
+    }).toThrow("must be a classic script");
   });
 });
 

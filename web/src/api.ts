@@ -3,8 +3,9 @@
  *
  * JSON in and out; the device token, when there is one, in `Authorization: Bearer`, never in the
  * URL, since URLs end up in logs; no cookies and no HTTP cache, as the backend answers `no-store`.
- * A failure is an `ApiError` with the status code, which is what a caller acts on (`docs/api.md`,
- * *Conventions*); `0` for no answer at all.
+ * Every failure is an `ApiError` with the status code, which is what a caller acts on
+ * (`docs/api.md`, *Conventions*): `0` for no answer at all, and the answer's own status when its
+ * body is cut off or is not JSON.
  */
 
 /** The body of `GET /api/health`, as the backend writes it. */
@@ -19,8 +20,8 @@ export class ApiError extends Error {
   /** Seconds to wait, from `retry-after` on a `429` or a `503`; undefined when not given. */
   readonly retryAfter: number | undefined;
 
-  constructor(status: number, message: string, retryAfter?: number) {
-    super(message);
+  constructor(status: number, message: string, retryAfter?: number, options?: ErrorOptions) {
+    super(message, options);
     this.name = "ApiError";
     this.status = status;
     this.retryAfter = retryAfter;
@@ -82,13 +83,24 @@ export function createApi(options: ApiOptions): Api {
     try {
       response = await doFetch(options.baseUrl + path, init);
     } catch (cause) {
-      throw new ApiError(0, cause instanceof Error ? cause.message : "no answer from the backend");
+      throw new ApiError(0, cause instanceof Error ? cause.message : "no answer from the backend", undefined, {
+        cause,
+      });
     }
     if (!response.ok) {
       throw new ApiError(response.status, await errorMessage(response), retryAfterSeconds(response));
     }
     if (response.status === 204) return undefined as T;
-    return (await response.json()) as T;
+    try {
+      return (await response.json()) as T;
+    } catch (cause) {
+      throw new ApiError(
+        response.status,
+        `unreadable answer: ${cause instanceof Error ? cause.message : "not JSON"}`,
+        undefined,
+        { cause },
+      );
+    }
   }
 
   return {

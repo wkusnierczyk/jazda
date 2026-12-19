@@ -4,14 +4,15 @@
  * `dist/sw.js` in place of `__JAZDA_PRECACHE__` (`src/sw/sw.ts`). A build whose files change gets a
  * new cache name, so a new worker, which installs them and deletes the old cache (`src/sw/logic.ts`).
  *
- * It also fails the build when the worker's chunk imports or exports anything: `/sw.js` is
- * registered as a classic script, which cannot.
+ * It also fails the build unless the written worker compiles as a classic script, which is how
+ * `/sw.js` is registered: no `import`, `export` or `import.meta`.
  */
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
+import { Script } from "node:vm";
 import type { Plugin } from "vite";
-import { CACHE_PREFIX, type Precache } from "../src/sw/shared.ts";
+import { CACHE_PREFIX, type Precache, SHELL, SHELL_FILE } from "../src/sw/shared.ts";
 
 export const SW_FILE = "sw.js";
 export const PLACEHOLDER = "__JAZDA_PRECACHE__";
@@ -35,14 +36,20 @@ export function precached(file: string): boolean {
   return file !== SW_FILE && !file.endsWith(".map");
 }
 
-/** The precache of these files: their list, and a cache named after their paths and contents. */
+/**
+ * The precache of these files: their list, with the page as `SHELL` (`src/sw/shared.ts`), and a
+ * cache named after their paths and contents.
+ */
 export function precacheFor(files: readonly { path: string; content: Uint8Array }[]): Precache {
   const kept = files.filter((file) => precached(file.path)).sort((a, b) => (a.path < b.path ? -1 : 1));
   const hash = createHash("sha256");
   for (const file of kept) {
     hash.update(file.path).update("\0").update(file.content).update("\0");
   }
-  return { cache: CACHE_PREFIX + hash.digest("hex").slice(0, 16), files: kept.map((file) => file.path) };
+  return {
+    cache: CACHE_PREFIX + hash.digest("hex").slice(0, 16),
+    files: kept.map((file) => (file.path === SHELL_FILE ? SHELL : file.path)),
+  };
 }
 
 /** The worker's code with the precache written in; the placeholder must be there exactly once. */
@@ -52,6 +59,17 @@ export function inject(source: string, precache: Precache): string {
     throw new Error(`${SW_FILE}: expected ${PLACEHOLDER} once, found it ${String(parts.length - 1)} times`);
   }
   return parts.join(JSON.stringify(precache));
+}
+
+/** Throws unless `source` compiles as a classic script; compiling runs none of it. */
+export function assertClassicScript(source: string): void {
+  try {
+    new Script(source, { filename: SW_FILE });
+  } catch (error) {
+    throw new Error(`${SW_FILE} must be a classic script: ${error instanceof Error ? error.message : String(error)}`, {
+      cause: error,
+    });
+  }
 }
 
 export function precachePlugin(): Plugin {
@@ -64,18 +82,15 @@ export function precachePlugin(): Plugin {
     },
     generateBundle(_options, bundle) {
       const sw = bundle[SW_FILE];
-      if (sw?.type !== "chunk") {
-        this.error(`the build has no ${SW_FILE} chunk`);
-      }
-      if (sw.imports.length > 0 || sw.dynamicImports.length > 0 || sw.exports.length > 0) {
-        this.error(`${SW_FILE} must be a classic script: it imports or exports (${[...sw.imports, ...sw.exports].join(", ")})`);
-      }
+      if (sw?.type !== "chunk") this.error(`the build has no ${SW_FILE} chunk`);
     },
     writeBundle() {
       const files = listFiles(outDir).map((path) => ({ path, content: readFileSync(join(outDir, path)) }));
       const precache = precacheFor(files);
       const swPath = join(outDir, SW_FILE);
-      writeFileSync(swPath, inject(readFileSync(swPath, "utf8"), precache));
+      const worker = inject(readFileSync(swPath, "utf8"), precache);
+      assertClassicScript(worker);
+      writeFileSync(swPath, worker);
       this.info(`precache ${precache.cache}: ${String(precache.files.length)} files`);
     },
   };

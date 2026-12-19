@@ -4,7 +4,7 @@ import { activate, install, type Precache, type RequestLike, respond, route } fr
 const scope = "https://app.example/";
 const precache: Precache = {
   cache: "jazda-0123456789abcdef",
-  files: ["index.html", "assets/index-abc123.js", "manifest.webmanifest", "icons/icon-192.png"],
+  files: ["./", "assets/index-abc123.js", "manifest.webmanifest", "icons/icon-192.png"],
 };
 
 /** An in-memory CacheStorage, keyed by URL, enough for the worker's use of it. */
@@ -73,6 +73,10 @@ describe("route", () => {
     expect(route(get(`${scope}trip/sample`, "navigate"), precache, scope)).toBe("page");
   });
 
+  it("serves the page, precached as the root, from the cache when it is not a page load", () => {
+    expect(route(get(scope), precache, scope)).toBe("precached");
+  });
+
   it("serves a precached file from the cache", () => {
     expect(route(get(`${scope}assets/index-abc123.js`), precache, scope)).toBe("precached");
     expect(route(get(`${scope}icons/icon-192.png`, "no-cors"), precache, scope)).toBe("precached");
@@ -80,6 +84,7 @@ describe("route", () => {
 
   it("leaves a file not in the build, or one asked with a query, to the network", () => {
     expect(route(get(`${scope}assets/index-old.js`), precache, scope)).toBe("network");
+    expect(route(get(`${scope}index.html`), precache, scope)).toBe("network");
     expect(route(get(`${scope}manifest.webmanifest?v=2`), precache, scope)).toBe("network");
   });
 });
@@ -89,7 +94,7 @@ describe("install and activate", () => {
     const caches = new FakeCaches();
     await install(caches.asStorage(), precache, scope);
     expect([...caches.stores.keys()]).toEqual([precache.cache]);
-    expect(caches.added).toEqual(precache.files.map((file) => scope + file));
+    expect(caches.added).toEqual([scope, `${scope}assets/index-abc123.js`, `${scope}manifest.webmanifest`, `${scope}icons/icon-192.png`]);
   });
 
   it("deletes older builds' caches and nobody else's", async () => {
@@ -122,7 +127,8 @@ describe("respond", () => {
     const answer = await respond("page", new Request(`${scope}trip/sample`), caches.asStorage(), precache, scope, () =>
       Promise.reject(new TypeError("offline")),
     );
-    expect(await answer.text()).toBe(`cached ${scope}index.html`);
+    // The root, not /index.html, which a host may answer with a redirect (src/sw/shared.ts, SHELL).
+    expect(await answer.text()).toBe(`cached ${scope}`);
     expect(caches.matchOptions).toEqual([{ ignoreVary: true }]);
   });
 

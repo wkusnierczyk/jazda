@@ -7,22 +7,19 @@
  * - **The backend is never touched**: `/api/...`, another origin, and anything but a GET go to the
  *   network as if there were no worker. The backend's answers are `no-store` and stay that way.
  * - **A page load** goes to the network first, so a new build shows at once, and falls back to the
- *   cached `index.html` offline.
+ *   cached page offline, which is precached as `/` (`SHELL`).
  * - **A precached file** comes from the cache: its name carries its hash, or it is one of the few
  *   fixed files (the manifest, the icons) that the cache name changes with.
  */
 
-import { CACHE_PREFIX, type Precache } from "./shared";
+import { CACHE_PREFIX, type Precache, SHELL } from "./shared";
 
-export { CACHE_PREFIX, type Precache };
+export { CACHE_PREFIX, type Precache, SHELL };
 
 /** What a request needs for routing; a navigation `Request` cannot be built outside a browser. */
 export type RequestLike = Pick<Request, "method" | "url" | "mode">;
 
 export type Route = "network" | "page" | "precached";
-
-/** The page every navigation falls back to offline. */
-export const SHELL = "index.html";
 
 export async function install(caches: CacheStorage, precache: Precache, scope: string): Promise<void> {
   const cache = await caches.open(precache.cache);
@@ -45,7 +42,7 @@ export function route(request: RequestLike, precache: Precache, scope: string): 
   if (url.origin !== base.origin) return "network";
   if (url.pathname.startsWith(new URL("api/", base).pathname)) return "network";
   if (request.mode === "navigate") return "page";
-  const path = url.pathname.slice(base.pathname.length);
+  const path = url.pathname.slice(base.pathname.length) || SHELL;
   return url.search === "" && precache.files.includes(path) ? "precached" : "network";
 }
 

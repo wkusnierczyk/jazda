@@ -12,7 +12,8 @@ const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), 
 // The backend's address for the build: empty, the web app's own origin (src/config.ts).
 const backendUrl = parseBackendUrl(process.env["BACKEND_URL"]);
 
-// What npm run dev forwards /api/ to: the backend's npm run dev by default, or BACKEND_URL.
+// What npm run dev and npm run preview forward /api/ to: the backend's npm run dev by default, or
+// BACKEND_URL. A build made with BACKEND_URL set calls it directly, so preview forwards nothing.
 const devBackend = backendUrl === "" ? "http://127.0.0.1:8787" : backendUrl;
 
 export default defineConfig(({ command }) => ({
