@@ -2,7 +2,7 @@
  * Plan a trip: two stops and a time, the connections between them, and the one to follow, which
  * becomes the active trip the watch shows (`docs/api.md`, *Trip search*, *Trips*).
  */
-import { useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import type { Backend } from "../backend";
 import { explain } from "../errors";
 import { day, delayMinutes, duration, fromSwissInput, toSwissInput } from "../format";
@@ -36,7 +36,18 @@ export function Plan({ backend, clock, onFollowed }: PlanProps) {
   const [following, setFollowing] = useState(false);
   const [followError, setFollowError] = useState<string | undefined>();
 
+  // Each search's number: an answer to a search whose stops or time have changed since is dropped.
+  const generation = useRef(0);
+
   const ready = from !== undefined && to !== undefined;
+
+  /** The stops or the time changed: the connections listed no longer answer them. */
+  function invalidate() {
+    generation.current += 1;
+    setResults({ kind: "idle" });
+    setChosen(undefined);
+    setFollowError(undefined);
+  }
 
   async function search() {
     if (from === undefined || to === undefined) return;
@@ -52,9 +63,9 @@ export function Plan({ backend, clock, onFollowed }: PlanProps) {
         return;
       }
     }
+    invalidate();
+    const mine = generation.current;
     setResults({ kind: "searching" });
-    setChosen(undefined);
-    setFollowError(undefined);
     try {
       const connections = await backend.searchTrips({
         from: from.ref,
@@ -62,9 +73,9 @@ export function Plan({ backend, clock, onFollowed }: PlanProps) {
         ...(iso === undefined ? {} : { at: iso }),
         arriveBy: when === "arrive",
       });
-      setResults({ kind: "found", connections });
+      if (mine === generation.current) setResults({ kind: "found", connections });
     } catch (error) {
-      setResults({ kind: "error", message: explain(error, "trips") });
+      if (mine === generation.current) setResults({ kind: "error", message: explain(error, "trips") });
     }
   }
 
@@ -83,8 +94,7 @@ export function Plan({ backend, clock, onFollowed }: PlanProps) {
 
   const changeStop = (set: (stop: StopMatch | undefined) => void) => (stop: StopMatch | undefined) => {
     set(stop);
-    setResults({ kind: "idle" });
-    setChosen(undefined);
+    invalidate();
   };
 
   return (
@@ -109,7 +119,10 @@ export function Plan({ backend, clock, onFollowed }: PlanProps) {
                 role="radio"
                 aria-checked={when === value}
                 onClick={() => {
-                  setWhen(value);
+                  if (value !== when) {
+                    setWhen(value);
+                    invalidate();
+                  }
                 }}
               >
                 {text}
@@ -125,6 +138,7 @@ export function Plan({ backend, clock, onFollowed }: PlanProps) {
                 value={at}
                 onInput={(event) => {
                   setAt(event.currentTarget.value);
+                  invalidate();
                 }}
               />
             </label>

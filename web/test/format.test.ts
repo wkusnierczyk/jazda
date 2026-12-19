@@ -18,6 +18,16 @@ describe("times in Swiss time", () => {
     expect(day(MORNING + 3 * 86_400, now)).toBe("Sun 15 Mar");
   });
 
+  it("counts tomorrow by the calendar across a change of the clocks", () => {
+    // 23:30 Swiss time the night before the clocks go forward, and the night before they go back.
+    const spring = Date.parse("2026-03-28T22:30:00Z");
+    expect(day(Date.parse("2026-03-29T10:00:00Z") / 1000, spring)).toBe("Tomorrow");
+    expect(day(Date.parse("2026-03-30T06:00:00Z") / 1000, spring)).toBe("Mon 30 Mar");
+    const autumn = Date.parse("2026-10-24T21:30:00Z");
+    expect(day(Date.parse("2026-10-25T22:30:00Z") / 1000, autumn)).toBe("Tomorrow");
+    expect(day(Date.parse("2026-10-25T23:30:00Z") / 1000, autumn)).toBe("Mon 26 Oct");
+  });
+
   it("counts the day at Swiss midnight, not UTC's", () => {
     // 23:30Z on the 12th is 00:30 on the 13th in Switzerland.
     const lateUtc = Date.parse("2026-03-12T23:30:00Z") / 1000;

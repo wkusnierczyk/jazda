@@ -24,6 +24,9 @@ type Read = { kind: "loading" } | { kind: "none" } | { kind: "trip"; timeline: T
 export function Trip({ backend, clock: now, onPlan }: TripProps) {
   const [read, setRead] = useState<Read>({ kind: "loading" });
   const [error, setError] = useState<string | undefined>();
+  // A failed follow, stop or delete: kept apart from the reads', so a read that succeeds after it
+  // does not clear it.
+  const [actionError, setActionError] = useState<string | undefined>();
   const [trips, setTrips] = useState<TripSummary[]>([]);
   const [tick, setTick] = useState(() => now());
   const [busy, setBusy] = useState(false);
@@ -48,6 +51,9 @@ export function Trip({ backend, clock: now, onPlan }: TripProps) {
     let due = false;
     let failures = 0;
     let inFlight = false;
+    // A read asked for while one is in flight (after following a trip): it goes out once that one
+    // is answered, so the older answer is not the last word.
+    let again = false;
 
     const schedule = (ms: number) => {
       clearTimeout(timer);
@@ -57,7 +63,11 @@ export function Trip({ backend, clock: now, onPlan }: TripProps) {
     };
 
     async function go() {
-      if (over() || inFlight) return;
+      if (over()) return;
+      if (inFlight) {
+        again = true;
+        return;
+      }
       if (document.visibilityState === "hidden") {
         due = true;
         return;
@@ -82,6 +92,11 @@ export function Trip({ backend, clock: now, onPlan }: TripProps) {
         schedule(Math.max(retryMs(failures, status), after));
       } finally {
         inFlight = false;
+        if (again && !over()) {
+          again = false;
+          clearTimeout(timer);
+          void go();
+        }
       }
     }
 
@@ -114,11 +129,11 @@ export function Trip({ backend, clock: now, onPlan }: TripProps) {
 
   async function act(work: () => Promise<void>, action: "activate" | "delete") {
     setBusy(true);
-    setError(undefined);
+    setActionError(undefined);
     try {
       await work();
     } catch (problem) {
-      setError(explain(problem, action));
+      setActionError(explain(problem, action));
     }
     setBusy(false);
     readNow.current();
@@ -137,6 +152,7 @@ export function Trip({ backend, clock: now, onPlan }: TripProps) {
       </ScreenHeader>
       <div class="stack">
         {error !== undefined && <Message tone="bad">{error}</Message>}
+        {actionError !== undefined && <Message tone="bad">{actionError}</Message>}
         {read.kind === "loading" && <p class="muted">Reading the trip{"…"}</p>}
         {read.kind === "none" && (
           <div class="card empty">

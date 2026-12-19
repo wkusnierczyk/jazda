@@ -108,10 +108,12 @@ export function App({ backend, session, version, clock = Date.now }: AppProps) {
             backend={backend}
             clock={clock}
             version={version}
+            token={() => session.token}
             onPairAnother={go("pair")}
-            onUnpairedSelf={() => {
+            onUnpairedSelf={(token) => {
+              if (token === undefined || token !== session.token) return;
               setNotice({ tone: "info", text: "This browser is unpaired." });
-              void session.forget("unpaired");
+              void session.forget("unpaired", token);
             }}
           />
         )}

@@ -118,6 +118,7 @@ export class FakeBackend {
   /** When the active trip's next read is due, Unix seconds; `now` plus 60 s by default. */
   refreshAt: number | undefined;
   private failures = new Map<string, { status: number; retryAfter?: number }>();
+  private holds = new Map<string, Promise<void>>();
   private nextId = 1;
   private readonly now: () => number;
   private readonly timelineFor: (ref: string, legs: readonly Leg[]) => Leg[];
@@ -144,6 +145,23 @@ export class FakeBackend {
     this.failures.set(`${method} ${path}`, retryAfter === undefined ? { status } : { status, retryAfter });
   }
 
+  /**
+   * Holds back the answer to the next call to `METHOD /path`, worked out when the call comes, until
+   * the function returned is called: an answer that arrives late.
+   */
+  hold(method: string, path: string): () => void {
+    let release: (() => void) | undefined;
+    this.holds.set(
+      `${method} ${path}`,
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    return () => {
+      release?.();
+    };
+  }
+
   /** A `fetch` for `createApi`. */
   readonly fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = input instanceof Request ? input.url : String(input);
@@ -151,6 +169,15 @@ export class FakeBackend {
   };
 
   async handle(request: Request): Promise<Response> {
+    const key = `${request.method} ${new URL(request.url).pathname}`;
+    const held = this.holds.get(key);
+    this.holds.delete(key);
+    const answer = await this.answer(request);
+    if (held !== undefined) await held;
+    return answer;
+  }
+
+  private async answer(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
     const method = request.method;

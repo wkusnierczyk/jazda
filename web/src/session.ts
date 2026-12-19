@@ -58,9 +58,13 @@ export class Session {
     return kept;
   }
 
-  /** Forgets the token: `unpaired` when the user unpaired this browser, `expired` when the backend refused it. */
-  async forget(event: Exclude<SessionEvent, "paired"> = "unpaired"): Promise<void> {
-    if (this.current === undefined) return;
+  /**
+   * Forgets the token: `unpaired` when the user unpaired this browser, `expired` when the backend
+   * refused it. Given `token`, only that one: an answer that comes late, after this browser has
+   * paired again, leaves the new pairing be.
+   */
+  async forget(event: Exclude<SessionEvent, "paired"> = "unpaired", token?: string): Promise<void> {
+    if (this.current === undefined || (token !== undefined && token !== this.current)) return;
     this.current = undefined;
     try {
       await this.store.clear();
@@ -84,8 +88,8 @@ export class Session {
       try {
         return await api.request<T>(method, path, body);
       } catch (error) {
-        if (error instanceof ApiError && error.status === 401 && sent !== undefined && sent === this.current) {
-          await this.forget("expired");
+        if (error instanceof ApiError && error.status === 401 && sent !== undefined) {
+          await this.forget("expired", sent);
         }
         throw error;
       }

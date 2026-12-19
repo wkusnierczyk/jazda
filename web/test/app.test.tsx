@@ -208,6 +208,30 @@ describe("planning", () => {
     expect(text()).toContain("Lindenau → Oberwil");
   });
 
+  it("drops the answer to a search whose stops changed while it was out", async () => {
+    await start(fake.seedPaired());
+    await go("#plan");
+    await pickStop("from", "Linden", "Lindenau");
+    await pickStop("to", "Oberwil", "Oberwil");
+    const release = fake.hold("POST", "/api/trips/search");
+    await click(button("Find connections"));
+    await pickStop("to", "Seewil", "Seewil");
+    release();
+    await settle();
+    expect(root.querySelectorAll("button.connection")).toHaveLength(0);
+  });
+
+  it("clears the connections when the time changes", async () => {
+    await start(fake.seedPaired());
+    await go("#plan");
+    await pickStop("from", "Linden", "Lindenau");
+    await pickStop("to", "Oberwil", "Oberwil");
+    await click(button("Find connections"));
+    expect(root.querySelectorAll("button.connection")).toHaveLength(3);
+    await click(button("Leave at"));
+    expect(root.querySelectorAll("button.connection")).toHaveLength(0);
+  });
+
   it("searches from a time entered in Swiss time, arriving by it", async () => {
     await start(fake.seedPaired());
     await go("#plan");
@@ -321,6 +345,28 @@ describe("the active trip", () => {
     await click(button("Delete the trip Lindenau to Oberwil"));
     expect(fake.trips).toHaveLength(0);
     expect(text()).not.toContain("Other stored trips");
+  });
+
+  it("reads again after following a trip while a read was out, so the older answer is not the last", async () => {
+    const token = fake.seedPaired();
+    fake.seedTrip(fixture("transfer").legs, false);
+    const release = fake.hold("GET", "/api/trips/active");
+    await start(token);
+    await click(button("Follow"));
+    release();
+    await settle();
+    expect(root.querySelector(".legs")).not.toBeNull();
+    expect(text()).not.toContain("No trip is being followed");
+  });
+
+  it("keeps a failed follow's message after the next read", async () => {
+    const token = fake.seedPaired();
+    fake.seedTrip(fixture("transfer").legs, false);
+    await start(token);
+    fake.failNext("PUT", "/api/trips/active", 404);
+    await click(button("Follow"));
+    expect(alert()).toContain("no longer exists, or it has ended");
+    expect(fake.calls.filter((c) => c.path === "/api/trips/active" && c.method === "GET").length).toBeGreaterThan(1);
   });
 
   it("tells a version of the timeline it cannot read", async () => {

@@ -58,6 +58,17 @@ describe("Session", () => {
     expect(events).toEqual(["paired", "unpaired"]);
   });
 
+  it("forgets only the token it was asked to: a late answer leaves a newer pairing be", async () => {
+    const store = memoryStore();
+    const session = new Session(store, "old");
+    await session.pair("new");
+    await session.forget("unpaired", "old");
+    expect(session.token).toBe("new");
+    expect(await store.load()).toBe("new");
+    await session.forget("unpaired", "new");
+    expect(session.paired).toBe(false);
+  });
+
   it("works for the page when the store fails, and says the pairing was not kept", async () => {
     const session = await Session.open(failingStore());
     expect(session.paired).toBe(false);

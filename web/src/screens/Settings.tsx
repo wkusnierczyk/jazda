@@ -16,15 +16,17 @@ export interface SettingsProps {
   clock: () => number;
   version: string;
   onPairAnother: () => void;
-  /** After this browser unpaired itself. */
-  onUnpairedSelf: () => void;
+  /** This browser's token, as it is when a revoke starts. */
+  token: () => string | undefined;
+  /** After this browser unpaired itself, with the token it unpaired. */
+  onUnpairedSelf: (token: string | undefined) => void;
 }
 
 type Devices = { kind: "loading" } | { kind: "loaded"; devices: Device[] } | { kind: "error"; message: string };
 
 const KINDS: Record<string, string> = { "watch-app": "Watch app", "web-app": "Web app" };
 
-export function Settings({ backend, clock, version, onPairAnother, onUnpairedSelf }: SettingsProps) {
+export function Settings({ backend, clock, version, token, onPairAnother, onUnpairedSelf }: SettingsProps) {
   const [devices, setDevices] = useState<Devices>({ kind: "loading" });
   const [confirming, setConfirming] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
@@ -52,11 +54,12 @@ export function Settings({ backend, clock, version, onPairAnother, onUnpairedSel
   async function unpair(device: Device) {
     setBusy(true);
     setError(undefined);
+    const revoking = token();
     try {
       await backend.revoke(device.id);
       setConfirming(undefined);
       if (device.current === true) {
-        onUnpairedSelf();
+        onUnpairedSelf(revoking);
         return;
       }
     } catch (problem) {

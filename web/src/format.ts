@@ -41,6 +41,11 @@ function swissDate(ms: number): string {
   return swissWallTime(ms).slice(0, 10);
 }
 
+/** The calendar day after `YYYY-MM-DD`: by the calendar, not 24 hours on, which a change of the clocks would miss. */
+function nextDate(date: string): string {
+  return new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+}
+
 /** The Swiss wall time of an instant, `YYYY-MM-DDTHH:mm:ss`. */
 function swissWallTime(ms: number): string {
   const parts: Record<string, string> = {};
@@ -53,7 +58,7 @@ function swissWallTime(ms: number): string {
 export function day(seconds: number, nowMs: number): string {
   const date = swissDate(seconds * 1000);
   if (date === swissDate(nowMs)) return "Today";
-  if (date === swissDate(nowMs + 86_400_000)) return "Tomorrow";
+  if (date === nextDate(swissDate(nowMs))) return "Tomorrow";
   return dayFormat.format(seconds * 1000);
 }
 
