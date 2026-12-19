@@ -14,7 +14,12 @@ export interface TokenStore {
   readonly persistent: boolean;
   load(): Promise<string | undefined>;
   save(token: string): Promise<void>;
-  clear(): Promise<void>;
+  /**
+   * Deletes the token; given `token`, only if the stored one is that one, checked and deleted in
+   * one step. Every tab and the installed app share the store: a tab that learns late that its
+   * token is gone must not delete the one another tab has paired with since.
+   */
+  clear(token?: string): Promise<void>;
 }
 
 export const DB_NAME = "jazda";
@@ -31,8 +36,8 @@ export function memoryStore(): TokenStore {
       token = value;
       return Promise.resolve();
     },
-    clear: () => {
-      token = undefined;
+    clear: (only) => {
+      if (only === undefined || only === token) token = undefined;
       return Promise.resolve();
     },
   };
@@ -57,7 +62,7 @@ function openDb(factory: IDBFactory): Promise<IDBDatabase> {
   return done(request);
 }
 
-/** One transaction on the store, resolved once it has committed. */
+/** One transaction on the store, resolved with `work`'s request's result once it has committed. */
 function run<T>(db: IDBDatabase, mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, mode);
@@ -95,8 +100,16 @@ export async function openTokenStore(
     save: async (token) => {
       await run(db, "readwrite", (store) => store.put(token, TOKEN_KEY));
     },
-    clear: async () => {
-      await run(db, "readwrite", (store) => store.delete(TOKEN_KEY));
+    clear: async (only) => {
+      await run(db, "readwrite", (store) => {
+        if (only === undefined) return store.delete(TOKEN_KEY);
+        // Read and delete in the one transaction, so no other tab's write comes between them.
+        const read = store.get(TOKEN_KEY);
+        read.onsuccess = () => {
+          if (read.result === only) store.delete(TOKEN_KEY);
+        };
+        return read;
+      });
     },
   };
 }

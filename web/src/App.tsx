@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { Backend, Redeemed } from "./backend";
 import { navigate, type Route, useRoute } from "./route";
 import { Pair } from "./screens/Pair";
@@ -21,6 +21,12 @@ interface Notice {
   text: string;
 }
 
+/** After pairing another watch, Settings reads the devices again at these delays: the watch is listed once it has claimed its token. */
+const WATCH_RELOADS = [5_000, 15_000] as const;
+const NO_RELOADS = [] as const;
+
+const TITLES = { trip: "Trip", plan: "Plan", settings: "Settings", pair: "Pair another watch" } as const;
+
 const TAB_LABELS = [
   ["trip", "Trip"],
   ["plan", "Plan"],
@@ -35,7 +41,17 @@ const TAB_LABELS = [
 export function App({ backend, session, version, clock = Date.now }: AppProps) {
   const [paired, setPaired] = useState(session.paired);
   const [notice, setNotice] = useState<Notice | undefined>();
+  const [watchJoined, setWatchJoined] = useState(false);
   const route = useRoute();
+  const shown = useRef(false);
+
+  // A new screen: its name in the title, and focus on its heading, so that a screen reader says
+  // where it now is. Not on the first screen, which the browser announces with the page.
+  useEffect(() => {
+    document.title = paired ? `${TITLES[route]} · Jazda` : "Pair a watch · Jazda";
+    if (shown.current) document.querySelector<HTMLElement>("main h1")?.focus();
+    shown.current = true;
+  }, [route, paired]);
 
   useEffect(
     () =>
@@ -64,6 +80,7 @@ export function App({ backend, session, version, clock = Date.now }: AppProps) {
       navigate("plan");
     } else {
       setNotice({ tone: "ok", text: `${watch} joined. It finishes pairing by itself within a few seconds.` });
+      setWatchJoined(true);
       navigate("settings");
     }
   }
@@ -94,6 +111,7 @@ export function App({ backend, session, version, clock = Date.now }: AppProps) {
   const tab: Route = route === "pair" ? "settings" : route;
   const go = (to: Route) => () => {
     setNotice(undefined);
+    setWatchJoined(false);
     navigate(to);
   };
 
@@ -109,6 +127,7 @@ export function App({ backend, session, version, clock = Date.now }: AppProps) {
             clock={clock}
             version={version}
             token={() => session.token}
+            reloadAfter={watchJoined ? WATCH_RELOADS : NO_RELOADS}
             onPairAnother={go("pair")}
             onUnpairedSelf={(token) => {
               if (token === undefined || token !== session.token) return;
@@ -127,6 +146,7 @@ export function App({ backend, session, version, clock = Date.now }: AppProps) {
             aria-current={tab === name ? "page" : undefined}
             onClick={() => {
               setNotice(undefined);
+              setWatchJoined(false);
             }}
           >
             {label}

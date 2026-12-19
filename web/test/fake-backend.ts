@@ -296,7 +296,10 @@ export class FakeBackend {
     if (watchLabel === undefined) return error(404, "unknown, expired or used code");
     this.codes.delete(code);
     if (companion === undefined) {
-      const label = typeof body["label"] === "string" ? body["label"] : "Web app";
+      const given = body["label"];
+      const label = typeof given === "string" ? given.trim() : "Web app";
+      // As the backend's labelField: 1 to 40 characters that show.
+      if (label === "" || label.length > 40 || /[\p{C}\p{Zl}\p{Zp}]/u.test(label)) return error(400, "bad label");
       const created = this.addDevice("web-app", label, undefined);
       created.lastSeenAt = null;
       const watch = this.addDevice("watch-app", watchLabel, this.userOf(created));

@@ -2,7 +2,7 @@
  * Plan a trip: two stops and a time, the connections between them, and the one to follow, which
  * becomes the active trip the watch shows (`docs/api.md`, *Trip search*, *Trips*).
  */
-import { useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { Backend } from "../backend";
 import { explain } from "../errors";
 import { day, delayMinutes, duration, fromSwissInput, toSwissInput } from "../format";
@@ -38,6 +38,14 @@ export function Plan({ backend, clock, onFollowed }: PlanProps) {
 
   // Each search's number: an answer to a search whose stops or time have changed since is dropped.
   const generation = useRef(0);
+  // Whether this screen is still shown: a follow answered after the user left it does not take them to Trip.
+  const mounted = useRef(true);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    [],
+  );
 
   const ready = from !== undefined && to !== undefined;
 
@@ -85,8 +93,9 @@ export function Plan({ backend, clock, onFollowed }: PlanProps) {
     setFollowError(undefined);
     try {
       await backend.follow(chosen);
-      onFollowed();
+      if (mounted.current) onFollowed();
     } catch (error) {
+      if (!mounted.current) return;
       setFollowError(explain(error, "follow"));
       setFollowing(false);
     }
@@ -105,7 +114,7 @@ export function Plan({ backend, clock, onFollowed }: PlanProps) {
         <StopField backend={backend} label="To" name="to" value={to} onChange={changeStop(setTo)} />
         <fieldset class="when">
           <legend>When</legend>
-          <div class="segmented" role="radiogroup" aria-label="When">
+          <div class="segmented">
             {(
               [
                 ["now", "Leave now"],
@@ -113,20 +122,19 @@ export function Plan({ backend, clock, onFollowed }: PlanProps) {
                 ["arrive", "Arrive by"],
               ] as const
             ).map(([value, text]) => (
-              <button
-                key={value}
-                type="button"
-                role="radio"
-                aria-checked={when === value}
-                onClick={() => {
-                  if (value !== when) {
+              <label key={value}>
+                <input
+                  type="radio"
+                  name="when"
+                  value={value}
+                  checked={when === value}
+                  onChange={() => {
                     setWhen(value);
                     invalidate();
-                  }
-                }}
-              >
-                {text}
-              </button>
+                  }}
+                />
+                <span>{text}</span>
+              </label>
             ))}
           </div>
           {when !== "now" && (
@@ -160,6 +168,7 @@ export function Plan({ backend, clock, onFollowed }: PlanProps) {
           <Connections
             connections={results.connections}
             chosen={chosen}
+            locked={following}
             onChoose={(ref) => {
               setChosen(ref);
               setFollowError(undefined);
@@ -188,11 +197,14 @@ export function Plan({ backend, clock, onFollowed }: PlanProps) {
 function Connections({
   connections,
   chosen,
+  locked,
   onChoose,
   nowMs,
 }: {
   connections: Connection[];
   chosen: string | undefined;
+  /** While the one chosen is being sent: no other can be picked. */
+  locked: boolean;
   onChoose: (ref: string) => void;
   nowMs: number;
 }) {
@@ -206,6 +218,7 @@ function Connections({
           <ConnectionCard
             summary={summarize(connection.legs)}
             chosen={chosen === connection.ref}
+            locked={locked}
             onChoose={() => {
               onChoose(connection.ref);
             }}
@@ -220,18 +233,20 @@ function Connections({
 export function ConnectionCard({
   summary,
   chosen,
+  locked = false,
   onChoose,
   nowMs,
 }: {
   summary: Summary;
   chosen: boolean;
+  locked?: boolean;
   onChoose: () => void;
   nowMs: number;
 }) {
   const late = delayMinutes(summary.departs[0], summary.departs[1]);
   const when = day(summary.departs[0], nowMs);
   return (
-    <button type="button" class="card connection" aria-pressed={chosen} onClick={onChoose}>
+    <button type="button" class="card connection" aria-pressed={chosen} disabled={locked} onClick={onChoose}>
       <span class="row">
         <span class="times">
           <Time pair={summary.departs} /> {"→"} <Time pair={summary.arrives} />

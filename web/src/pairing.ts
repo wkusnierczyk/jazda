@@ -30,14 +30,16 @@ export function guessLabel(userAgent: string): string {
 
 /**
  * The label to send: trimmed; undefined when empty (the backend then says `Web app`). Throws a
- * message for the screen when too long or holding a control character; the backend refuses the
- * rest of what cannot be shown with a `400`.
+ * message for the screen when too long or holding what the backend refuses (`labelField` in
+ * `backend/src/http.ts`): control, format, private-use, unassigned or surrogate code points, or a
+ * line or paragraph separator.
  */
 export function checkLabel(typed: string): string | undefined {
   const label = typed.trim();
   if (label === "") return undefined;
   if (label.length > LABEL_MAX) throw new Error(`A name has at most ${String(LABEL_MAX)} characters.`);
-  // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f-\u009f]/.test(label)) throw new Error("A name cannot hold control characters.");
+  if (/[\p{C}\p{Zl}\p{Zp}]/u.test(label)) {
+    throw new Error("A name can hold only characters that show: no invisible marks, emoji joiners or line breaks.");
+  }
   return label;
 }

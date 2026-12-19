@@ -9,7 +9,7 @@ import type { Backend } from "../backend";
 import { explain } from "../errors";
 import { ago, day } from "../format";
 import type { Device } from "../model";
-import { Message, ScreenHeader } from "../ui";
+import { Confirmable, Message, ScreenHeader } from "../ui";
 
 export interface SettingsProps {
   backend: Backend;
@@ -20,15 +20,27 @@ export interface SettingsProps {
   token: () => string | undefined;
   /** After this browser unpaired itself, with the token it unpaired. */
   onUnpairedSelf: (token: string | undefined) => void;
+  /**
+   * A watch was just paired from here: it is listed once it has claimed its token, seconds later,
+   * so the list is read again after these delays, in ms.
+   */
+  reloadAfter?: readonly number[];
 }
 
 type Devices = { kind: "loading" } | { kind: "loaded"; devices: Device[] } | { kind: "error"; message: string };
 
 const KINDS: Record<string, string> = { "watch-app": "Watch app", "web-app": "Web app" };
 
-export function Settings({ backend, clock, version, token, onPairAnother, onUnpairedSelf }: SettingsProps) {
+export function Settings({
+  backend,
+  clock,
+  version,
+  token,
+  onPairAnother,
+  onUnpairedSelf,
+  reloadAfter = [],
+}: SettingsProps) {
   const [devices, setDevices] = useState<Devices>({ kind: "loading" });
-  const [confirming, setConfirming] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [backendVersion, setBackendVersion] = useState<string | undefined>();
@@ -51,13 +63,23 @@ export function Settings({ backend, clock, version, token, onPairAnother, onUnpa
     );
   }, [backend, load]);
 
+  useEffect(() => {
+    const timers = reloadAfter.map((ms) =>
+      setTimeout(() => {
+        void load();
+      }, ms),
+    );
+    return () => {
+      for (const timer of timers) clearTimeout(timer);
+    };
+  }, [reloadAfter, load]);
+
   async function unpair(device: Device) {
     setBusy(true);
     setError(undefined);
     const revoking = token();
     try {
       await backend.revoke(device.id);
-      setConfirming(undefined);
       if (device.current === true) {
         onUnpairedSelf(revoking);
         return;
@@ -95,45 +117,14 @@ export function Settings({ backend, clock, version, token, onPairAnother, onUnpa
                       ? " · not seen since"
                       : ` · last seen ${ago(Math.max(0, (nowMs - Date.parse(device.lastSeenAt)) / 1000))}`)}
                 </span>
-                {confirming === device.id ? (
-                  <div class="confirm" role="group" aria-label={`Unpair ${device.label}?`}>
-                    <span>{consequence(device, list.length)}</span>
-                    <div class="actions">
-                      <button
-                        type="button"
-                        class="primary danger"
-                        disabled={busy}
-                        onClick={() => void unpair(device)}
-                      >
-                        Unpair
-                      </button>
-                      <button
-                        type="button"
-                        class="secondary"
-                        disabled={busy}
-                        onClick={() => {
-                          setConfirming(undefined);
-                        }}
-                      >
-                        Keep
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div class="actions">
-                    <button
-                      type="button"
-                      class="secondary"
-                      disabled={busy}
-                      onClick={() => {
-                        setConfirming(device.id);
-                      }}
-                      aria-label={`Unpair ${device.label}`}
-                    >
-                      Unpair
-                    </button>
-                  </div>
-                )}
+                <Confirmable
+                  label="Unpair"
+                  name={`Unpair ${device.label}`}
+                  question={consequence(device, list)}
+                  confirm="Unpair"
+                  busy={busy}
+                  onConfirm={() => void unpair(device)}
+                />
               </li>
             ))}
           </ul>
@@ -158,9 +149,18 @@ function paired(createdAt: string, nowMs: number): string {
 }
 
 /** What unpairing a device does, said before it is done. */
-export function consequence(device: Device, devices: number): string {
-  if (devices <= 1) return "This is the last paired device: unpairing it deletes your trips with it.";
-  if (device.current === true) return "This browser forgets its pairing, and needs a code from a watch to pair again.";
+export function consequence(device: Device, devices: readonly Device[]): string {
+  if (devices.length <= 1) return "This is the last paired device: unpairing it deletes your trips with it.";
+  if (device.current === true) {
+    const companions = devices.filter((d) => d.kind !== "watch-app");
+    if (companions.length <= 1) {
+      return (
+        "This browser is the only one that can plan for your watches: unpaired, it cannot reach them again. " +
+        "Unpair the watches first; each then shows a new code to pair with."
+      );
+    }
+    return "This browser forgets its pairing, and needs a code from a watch to pair again.";
+  }
   if (device.kind === "watch-app") return "The watch stops showing trips until it is paired again.";
   return "That device can no longer plan or follow trips until it is paired again.";
 }

@@ -54,10 +54,11 @@ export function StopField({ backend, label, name, value, onChange }: StopFieldPr
 
   return (
     <form class="stop-field" onSubmit={(event) => void find(event)} role="search" aria-label={label} noValidate>
-      <label class="field">
-        <span>{label}</span>
+      <div class="field">
+        <label for={`${name}-stop`}>{label}</label>
         <div class="input-row">
           <input
+            id={`${name}-stop`}
             name={name}
             value={text}
             onInput={(event) => {
@@ -71,11 +72,16 @@ export function StopField({ backend, label, name, value, onChange }: StopFieldPr
             aria-controls={search.kind === "found" ? listId : undefined}
             data-chosen={value === undefined ? undefined : "true"}
           />
-          <button type="submit" class="secondary find" disabled={search.kind === "searching"}>
+          <button
+            type="submit"
+            class="secondary find"
+            disabled={search.kind === "searching"}
+            aria-label={`Find stops for ${label}`}
+          >
             {search.kind === "searching" ? "…" : "Find"}
           </button>
         </div>
-      </label>
+      </div>
       {search.kind === "error" && <Message tone="bad">{search.message}</Message>}
       {search.kind === "found" &&
         (search.stops.length === 0 ? (

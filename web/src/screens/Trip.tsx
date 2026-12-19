@@ -11,7 +11,7 @@ import { explain } from "../errors";
 import { ago, clock, day, delayMinutes } from "../format";
 import { type RideLeg, type Timeline, TIMELINE_VERSION, type TransferLeg, type TripSummary, type WalkLeg } from "../model";
 import { age, alighting, boarding, nextReadMs, phase, retryMs, rides, span, transferState } from "../timeline";
-import { Message, platform, ScreenHeader, Time } from "../ui";
+import { Confirmable, Message, platform, ScreenHeader, Time } from "../ui";
 
 export interface TripProps {
   backend: Backend;
@@ -30,7 +30,9 @@ export function Trip({ backend, clock: now, onPlan }: TripProps) {
   const [trips, setTrips] = useState<TripSummary[]>([]);
   const [tick, setTick] = useState(() => now());
   const [busy, setBusy] = useState(false);
-  const since = useRef(Math.floor(now() / 1000));
+  // When this page began holding the trip it shows, as the watch's `got`: the age counts from it,
+  // so a trip followed a moment ago is not amber for a fetch it has not had the chance to make.
+  const since = useRef({ tripId: "", at: 0 });
   const readNow = useRef<() => void>(() => undefined);
 
   const loadTrips = useCallback(async () => {
@@ -54,6 +56,9 @@ export function Trip({ backend, clock: now, onPlan }: TripProps) {
     // A read asked for while one is in flight (after following a trip): it goes out once that one
     // is answered, so the older answer is not the last word.
     let again = false;
+    // After a failure, no read before its retry is due (`retry-after` included), whoever asks; after
+    // a 401, none at all.
+    let blockedUntil = 0;
 
     const schedule = (ms: number) => {
       clearTimeout(timer);
@@ -78,8 +83,14 @@ export function Trip({ backend, clock: now, onPlan }: TripProps) {
         const answer = await backend.activeTrip();
         if (over()) return;
         failures = 0;
+        blockedUntil = 0;
         setError(undefined);
-        setRead(answer.timeline === null ? { kind: "none" } : { kind: "trip", timeline: answer.timeline });
+        const timeline = answer.timeline;
+        if (timeline !== null && timeline.tripId !== since.current.tripId) {
+          since.current = { tripId: timeline.tripId, at: Math.floor(now() / 1000) };
+        }
+        setRead(timeline === null ? { kind: "none" } : { kind: "trip", timeline });
+        setTick(now());
         schedule(nextReadMs(answer.refreshAt, now()));
       } catch (problem) {
         if (over()) return;
@@ -87,26 +98,34 @@ export function Trip({ backend, clock: now, onPlan }: TripProps) {
         setError(explain(problem, "read"));
         setRead((before) => (before.kind === "loading" ? { kind: "failed" } : before));
         const status = problem instanceof ApiError ? problem.status : 0;
-        if (status === 401) return;
+        if (status === 401) {
+          blockedUntil = Infinity;
+          return;
+        }
         const after = problem instanceof ApiError && problem.retryAfter !== undefined ? problem.retryAfter * 1000 : 0;
-        schedule(Math.max(retryMs(failures, status), after));
+        const wait = Math.max(retryMs(failures, status), after);
+        blockedUntil = now() + wait;
+        schedule(wait);
       } finally {
         inFlight = false;
-        if (again && !over()) {
+        if (again) {
           again = false;
-          clearTimeout(timer);
-          void go();
+          askNow();
         }
       }
+    }
+
+    /** A read now, unless a failure's retry is not yet due: then that retry stands. */
+    function askNow() {
+      if (over() || now() < blockedUntil) return;
+      clearTimeout(timer);
+      void go();
     }
 
     const shown = () => {
       if (document.visibilityState === "visible" && due) void go();
     };
-    readNow.current = () => {
-      clearTimeout(timer);
-      void go();
-    };
+    readNow.current = askNow;
     document.addEventListener("visibilitychange", shown);
     void go();
     void loadTrips();
@@ -148,7 +167,7 @@ export function Trip({ backend, clock: now, onPlan }: TripProps) {
   return (
     <section class="screen" aria-labelledby="trip-title">
       <ScreenHeader id="trip-title" title="Trip">
-        {readable && <AgeBadge timeline={timeline} now={nowS} since={since.current} />}
+        {readable && <AgeBadge timeline={timeline} now={nowS} since={since.current.at} />}
       </ScreenHeader>
       <div class="stack">
         {error !== undefined && <Message tone="bad">{error}</Message>}
@@ -204,9 +223,10 @@ export function Trip({ backend, clock: now, onPlan }: TripProps) {
 function AgeBadge({ timeline, now, since }: { timeline: Timeline; now: number; since: number }) {
   const { seconds, tone } = age(timeline, now, since);
   return (
-    <span class={`age ${tone}`} role="status">
+    <span class={`age ${tone}`}>
       <span class="dot" aria-hidden="true" />
       {seconds < 60 ? "Updated just now" : `Updated ${ago(seconds)}`}
+      {tone === "old" && ", may be out of date"}
     </span>
   );
 }
@@ -279,8 +299,8 @@ function Disruption({ timeline, onPlan }: { timeline: Timeline; onPlan: () => vo
   return (
     <div class="banner bad" role="alert">
       <strong>This trip no longer works as planned</strong>
-      {reasons.map((reason) => (
-        <span key={reason}>{reason}</span>
+      {reasons.map((reason, index) => (
+        <span key={index}>{reason}</span>
       ))}
       <button type="button" class="link" onClick={onPlan}>
         Plan again
@@ -411,29 +431,29 @@ function OtherTrips({
               <span class="detail">
                 {clock(departs)} {"→"} {clock(arrives)}
               </span>
-              <div class="actions">
-                <button
-                  type="button"
-                  class="secondary"
-                  disabled={busy}
-                  onClick={() => {
-                    onFollow(trip.id);
-                  }}
-                >
-                  Follow
-                </button>
-                <button
-                  type="button"
-                  class="secondary danger"
-                  disabled={busy}
-                  onClick={() => {
-                    onDelete(trip.id);
-                  }}
-                  aria-label={`Delete the trip ${trip.from} to ${trip.to}`}
-                >
-                  Delete
-                </button>
-              </div>
+              <Confirmable
+                label="Delete"
+                name={`Delete the trip ${trip.from} to ${trip.to}`}
+                question="Delete this trip? It cannot be brought back; plan it again instead."
+                confirm="Delete"
+                danger
+                busy={busy}
+                onConfirm={() => {
+                  onDelete(trip.id);
+                }}
+                before={
+                  <button
+                    type="button"
+                    class="secondary"
+                    disabled={busy}
+                    onClick={() => {
+                      onFollow(trip.id);
+                    }}
+                  >
+                    Follow
+                  </button>
+                }
+              />
             </li>
           );
         })}

@@ -5,6 +5,7 @@ import { createApi } from "../src/api";
 import { App } from "../src/App";
 import { createBackend } from "../src/backend";
 import type { Leg } from "../src/model";
+import { Settings } from "../src/screens/Settings";
 import { Session } from "../src/session";
 import { memoryStore, type TokenStore } from "../src/token-store";
 import { FakeBackend, fixture, SAMPLE_CODE, SECOND_CODE } from "./fake-backend";
@@ -14,7 +15,8 @@ import { FakeBackend, fixture, SAMPLE_CODE, SECOND_CODE } from "./fake-backend";
 // 2026-03-12 at 07:20 Swiss time, 24 minutes before the transfer fixture's first departure.
 
 const NOW = Date.parse("2026-03-12T06:20:00Z");
-const clock = () => NOW;
+let current = NOW;
+const clock = () => current;
 
 let root: HTMLElement;
 let fake: FakeBackend;
@@ -25,6 +27,7 @@ beforeEach(() => {
   root = document.createElement("div");
   document.body.append(root);
   location.hash = "";
+  current = NOW;
   fake = new FakeBackend({ now: clock });
   store = memoryStore();
 });
@@ -97,6 +100,12 @@ async function submit(name: string): Promise<void> {
   await settle();
 }
 
+async function choose(value: string): Promise<void> {
+  const radio = root.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`);
+  if (radio === null) throw new Error(`no radio ${value}`);
+  await click(radio);
+}
+
 async function go(hash: string): Promise<void> {
   await act(() => {
     location.hash = hash;
@@ -124,6 +133,15 @@ describe("pairing", () => {
     expect(location.hash).toBe("#plan");
     expect(heading()).toBe("Plan");
     expect(text()).toContain("Paired with Sample watch");
+  });
+
+  it("refuses a name the backend would refuse, before calling it", async () => {
+    await start();
+    await type(input("code"), SAMPLE_CODE);
+    await type(input("label"), "Sample\u200dphone");
+    await submit("code");
+    expect(fake.calls).toHaveLength(0);
+    expect(alert()).toContain("characters that show");
   });
 
   it("refuses a code of the wrong form without calling the backend", async () => {
@@ -228,7 +246,7 @@ describe("planning", () => {
     await pickStop("to", "Oberwil", "Oberwil");
     await click(button("Find connections"));
     expect(root.querySelectorAll("button.connection")).toHaveLength(3);
-    await click(button("Leave at"));
+    await choose("depart");
     expect(root.querySelectorAll("button.connection")).toHaveLength(0);
   });
 
@@ -237,7 +255,7 @@ describe("planning", () => {
     await go("#plan");
     await pickStop("from", "Linden", "Lindenau");
     await pickStop("to", "Oberwil", "Oberwil");
-    await click(button("Arrive by"));
+    await choose("arrive");
     expect(input("at").value).toBe("2026-03-12T07:20");
     await type(input("at"), "2026-03-12T09:30");
     await click(button("Find connections"));
@@ -297,7 +315,10 @@ describe("the active trip", () => {
     expect(legs[1]).toContain("IC 41 to Seeburg");
     expect(legs[1]).toContain("+2 min");
     expect(legs[1]).toContain("Lindenau · Pl 7");
-    expect(legs[1]).toContain("07:42 07:44");
+    const delayed = root.querySelectorAll(".legs > li")[1];
+    expect(delayed?.querySelector(".planned")?.textContent).toBe("07:42");
+    expect(delayed?.querySelector(".time .late")?.textContent).toBe("07:44");
+    expect(delayed?.querySelector(".visually-hidden")?.textContent).toBe("planned 07:42, now ");
     expect(legs[2]).toContain("Change at Bergdorf · Pl 4 → Pl 11");
     expect(legs[2]).toContain("Enough time");
     expect(legs[2]).toContain("6 min to spare");
@@ -343,6 +364,11 @@ describe("the active trip", () => {
     expect(root.querySelector(".legs")).not.toBeNull();
     await click(button("Stop following this trip"));
     await click(button("Delete the trip Lindenau to Oberwil"));
+    expect(fake.trips).toHaveLength(1);
+    const confirm = root.querySelector<HTMLElement>(".confirm");
+    if (confirm === null) throw new Error("no confirmation");
+    expect(confirm.textContent).toContain("cannot be brought back");
+    await click(button("Delete", confirm));
     expect(fake.trips).toHaveLength(0);
     expect(text()).not.toContain("Other stored trips");
   });
@@ -357,6 +383,36 @@ describe("the active trip", () => {
     await settle();
     expect(root.querySelector(".legs")).not.toBeNull();
     expect(text()).not.toContain("No trip is being followed");
+  });
+
+  it("keeps a failed read's backoff when a read is asked for while it is out", async () => {
+    const token = fake.seedPaired();
+    fake.seedTrip(fixture("transfer").legs, false);
+    fake.failNext("GET", "/api/trips/active", 429, 300);
+    const release = fake.hold("GET", "/api/trips/active");
+    await start(token);
+    await click(button("Follow"));
+    release();
+    await settle();
+    expect(alert()).toContain("Try again in 5 min");
+    expect(fake.calls.filter((c) => c.path === "/api/trips/active" && c.method === "GET")).toHaveLength(1);
+  });
+
+  it("counts the data's age from when a newly followed trip was first shown", async () => {
+    const token = fake.seedPaired();
+    fake.seedTrip(fixture("transfer").legs, true, Math.floor(NOW / 1000));
+    // Another stored trip, not refreshed while it was not followed.
+    fake.seedTrip(fixture("transfer").legs, false, Math.floor(NOW / 1000) - 30 * 60);
+    await start(token);
+    // 20 minutes on: 4 minutes before the expected departure, in the 5-minute window.
+    current = NOW + 20 * 60_000;
+    await click(button("Stop following this trip"));
+    const older = root.querySelectorAll(".other-trip")[1];
+    if (older === undefined) throw new Error("no second stored trip");
+    await click(button("Follow", older));
+    const badge = root.querySelector(".age");
+    expect(badge?.textContent).toBe("Updated 50 min ago");
+    expect(badge?.classList.contains("live")).toBe(true);
   });
 
   it("keeps a failed follow's message after the next read", async () => {
@@ -399,6 +455,10 @@ describe("devices", () => {
     expect(devices[1]).toContain("last seen 5 min ago");
     await click(button("Unpair Sample watch"));
     expect(text()).toContain("The watch stops showing trips until it is paired again.");
+    expect(document.activeElement?.textContent).toBe("Keep");
+    await click(button("Keep"));
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Unpair Sample watch");
+    await click(button("Unpair Sample watch"));
     expect(fake.devices).toHaveLength(2);
     const confirm = root.querySelector<HTMLElement>(".confirm");
     if (confirm === null) throw new Error("no confirmation");
@@ -431,6 +491,54 @@ describe("devices", () => {
     expect(session.paired).toBe(false);
     expect(heading()).toBe("Pair a watch");
     expect(text()).toContain("unpaired from another device");
+  });
+
+  it("warns that unpairing the only browser leaves the watches out of reach", async () => {
+    await start(fake.seedPaired("Sample phone"));
+    await go("#settings");
+    await click(button("Unpair Sample phone"));
+    expect(root.querySelector(".confirm")?.textContent).toContain("Unpair the watches first");
+  });
+
+  it("names the screen in the title and moves focus to its heading", async () => {
+    await start(fake.seedPaired());
+    expect(document.title).toBe("Trip \u00b7 Jazda");
+    await go("#plan");
+    expect(document.title).toBe("Plan \u00b7 Jazda");
+    expect(document.activeElement?.tagName).toBe("H1");
+    expect(document.activeElement?.textContent).toBe("Plan");
+  });
+
+  it("reads the devices again after a watch was paired, as it shows up only once it has claimed its token", async () => {
+    const token = fake.seedPaired();
+    const api = createApi({ baseUrl: "", fetch: fake.fetch, token: () => token });
+    await act(() => {
+      render(
+        <Settings
+          backend={createBackend(api)}
+          clock={clock}
+          version="0.0.0"
+          token={() => token}
+          onPairAnother={() => undefined}
+          onUnpairedSelf={() => undefined}
+          reloadAfter={[20]}
+        />,
+        root,
+      );
+    });
+    await settle();
+    expect(root.querySelectorAll(".device")).toHaveLength(2);
+    // The new watch claims its token after the first read.
+    await fake.fetch("/api/pairings/redeem", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: JSON.stringify({ code: SECOND_CODE }),
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    await settle();
+    expect(root.querySelectorAll(".device")).toHaveLength(3);
   });
 
   it("shows the web app's and the server's versions", async () => {

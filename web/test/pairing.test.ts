@@ -34,13 +34,19 @@ describe("the browser's name", () => {
     expect(checkLabel("  Sample phone ")).toBe("Sample phone");
     expect(checkLabel("   ")).toBeUndefined();
     expect(() => checkLabel("x".repeat(41))).toThrow("at most 40");
-    expect(() => checkLabel("Sample\nphone")).toThrow("control");
+    expect(() => checkLabel("Sample\nphone")).toThrow("characters that show");
+    // What the backend refuses besides: a zero-width joiner, a line separator, a private-use character.
+    expect(() => checkLabel("Sample\u200dphone")).toThrow("characters that show");
+    expect(() => checkLabel("Sample\u2028phone")).toThrow("characters that show");
+    expect(() => checkLabel("Sample\ue000")).toThrow("characters that show");
+    expect(checkLabel("Caf\u00e9 phone")).toBe("Caf\u00e9 phone");
   });
 });
 
 describe("explain", () => {
   it("says what a status means for the call that got it", () => {
     expect(explain(new ApiError(404, ""), "redeem")).toContain("not valid");
+    expect(explain(new ApiError(400, ""), "redeem")).toContain("this browser's name");
     expect(explain(new ApiError(404, ""), "follow")).toContain("no longer offered");
     expect(explain(new ApiError(409, ""), "follow")).toContain("10 trips");
     expect(explain(new ApiError(404, ""), "trips")).toContain("does not know one of the stops");

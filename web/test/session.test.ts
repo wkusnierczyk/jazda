@@ -19,6 +19,25 @@ describe("the token store", () => {
     expect(await (await openTokenStore(factory)).load()).toBeUndefined();
   });
 
+  it("clears only the token it is given, so a tab late to learn of its own cannot delete another's", async () => {
+    const factory = new IDBFactory();
+    const tabA = await Session.open(await openTokenStore(factory));
+    const tabB = await Session.open(await openTokenStore(factory));
+    await tabA.pair("old");
+    await tabB.pair("old");
+    // Tab A unpairs and pairs again; tab B, still on the old token, then hears it was refused.
+    await tabA.forget("unpaired");
+    await tabA.pair("new");
+    await tabB.forget("expired");
+    expect(await (await openTokenStore(factory)).load()).toBe("new");
+    expect(tabA.token).toBe("new");
+    // The memory store does the same.
+    const memory = memoryStore();
+    await memory.save("new");
+    await memory.clear("old");
+    expect(await memory.load()).toBe("new");
+  });
+
   it("falls back to memory without IndexedDB, or when it refuses to open", async () => {
     expect((await openTokenStore(undefined)).persistent).toBe(false);
     const refusing = {

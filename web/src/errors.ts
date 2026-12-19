@@ -24,7 +24,7 @@ export function wait(seconds: number | undefined): string {
 
 const SPECIFIC: Partial<Record<Action, Partial<Record<number, string>>>> = {
   redeem: {
-    400: "That is not a pairing code. Check it on the watch.",
+    400: "The server refused the code or this browser's name. Check the code on the watch, and use a plainer name.",
     403: "This browser cannot pair a watch with its current pairing.",
     404:
       "That code is not valid: it expired, was mistyped, or was used already. Check the code on the watch. " +

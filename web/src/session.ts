@@ -65,9 +65,10 @@ export class Session {
    */
   async forget(event: Exclude<SessionEvent, "paired"> = "unpaired", token?: string): Promise<void> {
     if (this.current === undefined || (token !== undefined && token !== this.current)) return;
+    const forgotten = this.current;
     this.current = undefined;
     try {
-      await this.store.clear();
+      await this.store.clear(forgotten);
     } catch (error) {
       console.warn("The stored pairing could not be cleared:", error);
     }
