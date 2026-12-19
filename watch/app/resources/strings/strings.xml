@@ -9,8 +9,8 @@
     <!-- The backend's address, which the stamp's (the Makefile's BACKEND_URL) replaces. -->
     <string id="Backend">https://jazda.app</string>
 
-    <!-- The placeholder screen until the trip pages (#25): pairing, the status line, the trip's
-         essentials. $1$ and $2$ are filled in by the app. -->
+    <!-- The screen with no trip to show: pairing, the status line. $1$ and $2$ are filled in by the
+         app. -->
     <string id="Pair">Pair with code</string>
     <string id="PairAgain">Pair again with code</string>
     <string id="NoCode">------</string>
@@ -22,11 +22,51 @@
     <string id="StatusWaiting">Enter it in the web app</string>
     <string id="StatusNoTrip">No active trip</string>
     <string id="StatusOutdated">Update the app</string>
-    <string id="TripLine">$1$ to $2$</string>
-    <string id="TripPlatform">$1$ pl $2$</string>
-    <string id="TripChange">1 change</string>
-    <string id="TripChanges">$1$ changes</string>
     <string id="Age">Data $1$ min old</string>
+
+    <!-- The trip pages (source/Pages.mc), after the UX mock (#5). The titles are shown in capitals. -->
+    <string id="TitleBefore">Before departure</string>
+    <string id="TitleOn">On $1$</string>
+    <string id="TitleChanging">Changing at $1$</string>
+    <string id="TitleArrived">Arrived</string>
+    <string id="TitleLost">Connection lost</string>
+    <string id="TitleDisrupted">Disrupted</string>
+    <string id="LeaveIn">Leave in $1$ min</string>
+    <string id="LeaveAt">Leave $1$</string>
+    <string id="DepartsIn">Departs in $1$ min</string>
+    <string id="DepartsAt">Departs $1$</string>
+    <string id="DepartsNow">Departs now</string>
+    <string id="Walk">Walk $1$ min</string>
+    <string id="Next">Next $1$ $2$</string>
+    <string id="Arrive">Arrive $1$ $2$</string>
+    <string id="ArrivedIn">Arrived in $1$</string>
+    <string id="OnTime">on time</string>
+    <string id="MinLate">$1$ min late</string>
+    <string id="RemovedIn">Trip removed in $1$ min</string>
+    <string id="Minutes">$1$ min</string>
+    <string id="Now">now</string>
+    <string id="Delay">+$1$'</string>
+    <string id="Platform">Pl $1$</string>
+    <string id="Platforms">Pl $1$ → Pl $2$</string>
+    <string id="PlatformUnknown">?</string>
+    <string id="TimetableOnly">Timetable only</string>
+    <string id="Lost">Connection lost</string>
+    <string id="Short">$1$ min short at $2$</string>
+    <string id="Cancelled">$1$ cancelled</string>
+    <string id="Skips">$1$ skips $2$</string>
+    <string id="PlanAgain">Plan again in the web app</string>
+    <string id="StopsTitle">$1$ · $2$ → $3$</string>
+    <string id="RideCancelled">Cancelled</string>
+    <string id="ChangeAt">Change at $1$</string>
+    <string id="Holds">Holds</string>
+    <string id="Tight">Tight</string>
+    <string id="Missed">Missed</string>
+    <string id="Spare">$1$ min to spare</string>
+    <string id="Held">Held on $1$% of recent days</string>
+    <string id="ArrivesAt">$1$ arrives $2$</string>
+    <string id="LeavesAt">$1$ leaves $2$</string>
+    <string id="NoChange">No change on this trip</string>
+    <string id="NoMoreChanges">No more changes</string>
     <!-- Why the trip is not stored as fetched (source/TripStore.mc), and since when: $1$ the time,
          $2$ one of the reasons below. -->
     <string id="StoreFault">Not saved $1$: $2$</string>

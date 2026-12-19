@@ -1,6 +1,6 @@
 # Watch app
 
-What the watch app does today, and where in `watch/app/` it does it. Its design is in [`architecture.md`](architecture.md), *The watch's fetches and the data's age*, and the backend it talks to in [`api.md`](api.md); how it builds and tests is in [`development.md`](development.md), *The watch tiers*. The screen is a placeholder until the trip pages from the UX mock (#25).
+What the watch app does today, and where in `watch/app/` it does it. Its design is in [`architecture.md`](architecture.md), *The watch's fetches and the data's age*, and the backend it talks to in [`api.md`](api.md); how it builds and tests is in [`development.md`](development.md), *The watch tiers*. With a trip, the app shows it on three pages, after the UX mock (#5): *The trip pages*, below.
 
 ## Pairing
 
@@ -22,7 +22,7 @@ While the app is open it reads `GET /api/trips/active`, one request at a time, e
 - never while `System.getDeviceSettings().connectionAvailable` is false, which it reads every 30 s and before each request; the request due goes at the first reading that is true;
 - a request with no answer after 120 s is given up as a failure, code `-10000`, and cancelled; an answer to it that still comes is dropped, as each answer carries its request's number. No wait is ever longer than 5 minutes, so a clock set back does not hold the next request up.
 
-Closing the app stops its requests. A `200` with a usable `refreshAt` and no `timeline` key at all counts as no active trip too, in case Garmin Connect drops a key whose value is null (the simulator keeps it; a watch is not yet checked). The timeline is checked before anything reads it (`source/Trip.mc`): every field the app reads must be there and of its type, its times within the contract's (from 2020 on), or the answer is a failure; so must `refreshAt`, or it counts as absent. A timeline of a format version the app does not know shows no trip, and *Update the app*.
+Closing the app stops its requests. A `200` with a usable `refreshAt` and no `timeline` key at all counts as no active trip too, in case Garmin Connect drops a key whose value is null (the simulator keeps it; a watch is not yet checked). The timeline is checked before anything reads it (`source/Trip.mc`): every field the app reads must be there and of its type, its times within the contract's (from 2020 on), every stop but a ride's first with an arrival and every stop but its last with a departure, and a walk at most 600 minutes, or the answer is a failure; so must `refreshAt`, or it counts as absent. A timeline of a format version the app does not know shows no trip, and *Update the app*.
 
 ## Keeping the trip
 
@@ -41,17 +41,48 @@ The trip's screen shows the data's age, the clock less `fetchedAt` in whole minu
 - **Amber past 12 minutes** until 15 minutes before the first departure, and **past 5 minutes** from then to the arrival.
 - **The counted age** sets the colour: the clock less the latest of `fetchedAt`, the start of the current phase (the span's, or 15 minutes before the departure), `got` (when this watch first stored the trip) and the app's launch. So an app opened on an old stored trip, or a phase whose shorter threshold the data already passes as it begins, is not amber before the app has had its chance to fetch.
 
-*Offline* shows on the status line, under the age, while `connectionAvailable` is false.
+The age is at the foot of every trip page, with *Offline* just above it while `connectionAvailable` is false.
 
-## The screen
+## The trip pages
+
+With a trip to show (paired, and a trip fetched or read back at launch), the app shows it on three pages, after the UX mock (#5), whose detailed review will revise them: **Now**, **Stops** and **Change**. UP and DOWN go through them round the loop, and so do a swipe up or down (or left); BACK, or a swipe right, closes the app; MENU opens the settings, as before. The app opens on Now. The Ticket page is 0.4.0's.
+
+**The phase** is a pure function of the timeline and the clock ([`trip-timeline.md`](trip-timeline.md), *Phase*; `source/Phase.mc`), on expected times: *Before* until the first ride's departure, *Riding* from a ride's departure to its arrival, *Transfer* from an arrival to the next ride's departure, *Arrived* from the last ride's arrival; a boundary belongs to the phase it starts (at the departure the trip is Riding). *Disrupted* wins over the first three, never over Arrived: a transfer whose `marginMin` is below 0, a `cancelled` ride, or a ride whose boarding or alighting stop is `cancelled`, anywhere in the trip, since the trip as planned no longer holds; a cancelled stop between does not disrupt it. The first disruption in the trip's order is the one the pages name. The pages are about one ride, the next one Before, the one under way Riding, the next one at a Transfer and the last one on arrival, and about the change after it (or under way).
+
+**Now** (`source/Pages.mc`, `Pages.now`): a title in the status colour, the one thing to know, what goes with it, the ride's progress as a bar, *Timetable only* when the ride has no live data (`realtime: false`), and a last hint.
+
+| Phase | Title | Main line | Under it | Hint |
+|:--|:--|:--|:--|:--|
+| Before | BEFORE DEPARTURE | *Leave in 8 min*, then *Departs in 3 min*, *Departs now* | Line · platform · departure and delay (*+2'*) | *Walk 9 min*, when the trip starts with a walk |
+| Riding | ON IC 41 | *Next* stop and its arrival | Where the ride ends, its arrival and delay | *Arrive* at the trip's end; on the last ride, its platform there, when known |
+| Transfer | CHANGING AT BERGDORF | *Pl 4 → Pl 11* | The next ride, its departure, the minutes to it | *Arrive* at the trip's end |
+| Disrupted | CONNECTION LOST, or DISRUPTED | *Connection lost*, *RE 17 cancelled*, or *IC 41 skips Bergdorf* | *3 min short at Bergdorf*, or the cancelled ride's departure | *Plan again in the web app* |
+| Arrived | ARRIVED | *Arrived in Oberwil* | The arrival, *on time* or *2 min late* | *Trip removed in 55 min* (`Trip.GRACE`) |
+
+The countdown is the planned walk's ([`architecture.md`](architecture.md), *The leave-in countdown*; the app's GPS is #41's): the time to leave is the first ride's expected departure less the walk's `min`, rounded down to the minute; *Leave in* counts whole minutes to it, rounded down, so never *Leave in 0 min*, and past 60 minutes shows the time (*Leave 07:35*), with the weekday when it is not today (*Leave Tue 07:35*). Once it is 0, or with no walk first, the countdown is to the departure, the same way. It is always the planned one here: the *Walk* hint says so, and the *planned* label of [`architecture.md`](architecture.md) comes with the countdown from where the user is (#41). The next stop is the first still served whose expected arrival is after the clock: while the vehicle stands at a stop, the next is the one after it. A delay is the expected time less the planned, in whole minutes rounded down, shown from 1 minute.
+
+**The status colour**, of the title and the bar: red when Disrupted; on arrival amber when late, else green; else amber when the ride in focus is late (at its departure, or riding at its arrival) or a change ahead has under 2 minutes to spare, else green.
+
+**Stops** (`Pages.stops`): the ride's line and ends as the title, *Cancelled* or *Timetable only* when so, then a row for each stop with its expected time (the departure at the first, the arrival at the others): passed in grey, the next in white with a dot in the status colour, those ahead in light grey, one no longer served in red. When they do not all fit, the rows start at the stop before the next one, as far as the last allows. Once the clock is past a missed change, the page keeps to the ride after it, marked *Missed*, none of its stops passed or next: the user is not on it.
+
+**Change** (`Pages.change`): the change ahead, or the one under way: *Change at* the stop, its platforms (*Pl ?* for one not known), *Holds* (2 minutes or more to spare, green), *Tight* (0 or 1, amber) or *Missed* (below 0, red), the minutes to spare and how often it held (`heldPct`, when the backend has a history); when missed, when the ride before arrives and the one after leaves. *Timetable only* when the ride after has no live data. A ride on either side cancelled, or not serving the change's stop, makes it *Cancelled* in red, with what is cancelled, whatever its margin. A missed change stays the page's once the clock is past it. *No change on this trip* for a direct trip; *No more changes* once the last is behind.
+
+**At the foot of every page**: the data's age (*The data's age*, above), the lowest line, and just above it *Offline* while there is no connection, in the age's colour; above them, when there is something to say, *Not saved* and its reason, the status line's other states (*Failed (code)*, *Update the app*), and with *Debug info* on, the trip store's last write. When a page's lines do not fit above the foot (several foot lines on the smallest screen), its hints are left out first, then its notes. A dot for each page at the right edge, the one shown lit.
+
+**On the screen.** Black, with the UX mock's dark palette (`source/Look.mc`, the one place for colours and fonts) and the system fonts, which each product sizes for its screen; laid out in proportions of the screen's size, so the three epix 2 Pro sizes (390, 416 and 454 px, from the SDK's device definitions) share one layout. Each line gets the width the round screen leaves it at its height (`Layout.chord`); one too wide for it steps down up to two font sizes, and only then is cut, with an ellipsis. The system fonts have no arrow (→): the app draws it. The screen is redrawn every 10 s while shown, so the countdowns and the next stop keep up between fetches. A device app has no always-on mode of its own (`onEnterSleep` and `onPartialUpdate` are a watch face's): the screen dims and goes dark by the watch's own settings, and the app never holds it lit.
+
+![The trip pages on the epix 2 Pro 47 mm: each phase's Now, Stops and Change, in the simulator, from the sample fixtures](images/watch-app-pages-epix2pro47mm.png)
+
+Simulator captures from the contract's sample fixtures (invented stops and times, in Central European Time): the transfer trip before its departure, riding, at the change, with the change predicted missed, and arrived; the trip with a bus that publishes no live data, on the bus; and the age amber and offline. The same for the [42 mm](images/watch-app-pages-epix2pro42mm.png) and the [51 mm](images/watch-app-pages-epix2pro51mm.png).
+
+## With no trip to show
 
 | State | What it shows |
 |:--|:--|
 | Unpaired | *Pair with code* and the code; `------` until the backend has given one, and once it is older than 5 minutes |
-| Paired, a trip | The first ride's line and direction; its expected departure, boarding stop and platform; the last ride's expected arrival and alighting stop; the number of changes; the data's age in minutes, from `fetchedAt`, in amber when it counts as old; and when the trip could not be stored, *Not saved*, the time, and why: *low memory*, *storage full*, *trip too large*, or *cut off* (a write that never ended, found at launch) |
-| Paired, no trip | *Jazda*, and after a pairing in this session, *Paired with* the companion's label; and *Not saved* as above when the store's last write (an end) did not complete |
+| Paired, no trip | *Jazda*, and after a pairing in this session, *Paired with* the companion's label; and *Not saved* as below when the store's last write (an end) did not complete |
 
-Under it, the status line, when there is something to say: *Offline*, *Failed (code)* after a failure (the HTTP status, the system's negative code, or `-10000` for no answer), *Loading the trip* (until the first answer, unless a stored trip is shown), *Getting a code*, *Enter it in the web app*, *No active trip*, *Update the app*. Then the version, and with *Debug info* on, the commit and the trip store's last write: `W` its writes, `D` its deletes, the milliseconds they took, and the least free memory before a write, in KB.
+Under it, the status line, when there is something to say: *Offline*, *Failed (code)* after a failure (the HTTP status, the system's negative code, or `-10000` for no answer), *Loading the trip* (until the first answer, unless a stored trip is shown), *Getting a code*, *Enter it in the web app*, *No active trip*, *Update the app*; and when the trip could not be stored, *Not saved*, the time, and why: *low memory*, *storage full*, *trip too large*, or *cut off* (a write that never ended, found at launch). Then the version, and with *Debug info* on, the commit and the trip store's last write: `W` its writes, `D` its deletes, the milliseconds they took, and the least free memory before a write, in KB.
 
 **The storage probe.** With *Debug info* on when the menu opens (MENU), the menu has *Storage probe* after the settings. It writes, to a key of its own, a value of two stops as the fixtures have them (349 bytes by the store's estimate) and the largest single stop the contract allows in Latin letters (514), each with the app's free memory brought down to just over the 8,192-byte margin by ballast, then deletes it, and shows for each the estimate, the free memory before the write and the time it took (`source/Probe.mc`). It is the measurement [`architecture.md`](architecture.md) asks of the watch, *On the watch: small values*: the 400- and 600-byte estimates and the margins follow what it finds. An Out Of Memory end, which no `catch` stops, closes the app; the log's last line then says which value.
 

@@ -3,7 +3,7 @@ import Toybox.Lang;
 import Toybox.WatchUi;
 
 // The watch app (#16): it pairs with the backend and fetches the active trip while open (#24, Link and
-// Fetcher), on a placeholder home screen until the trip pages (#25). Its one setting, debug
+// Fetcher), keeps it (#26, TripStore), and shows it on the trip pages (#25, HomeView). Its one setting, debug
 // information, is changed on the watch from the menu the MENU button opens (HomeDelegate.onMenu), and
 // on the phone.
 class JazdaApp extends Application.AppBase {
@@ -23,7 +23,8 @@ class JazdaApp extends Application.AppBase {
     }
 
     function getInitialView() as [WatchUi.Views] or [WatchUi.Views, WatchUi.InputDelegates] {
-        return [new HomeView(), new HomeDelegate()];
+        var view = new HomeView();
+        return [view, new HomeDelegate(view)];
     }
 
     // The SDK calls this for a watch face's or a data field's settings; a device app offers its
