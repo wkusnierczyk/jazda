@@ -5,7 +5,7 @@
  * itself, so that the device list and the watch can tell it apart. Paired, the watch joins this
  * browser's user (Settings, *Pair another watch*).
  */
-import { useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { Backend, Redeemed } from "../backend";
 import { explain } from "../errors";
 import { checkLabel, CODE_LENGTH, guessLabel, LABEL_MAX, normalizeCode } from "../pairing";
@@ -25,14 +25,28 @@ export function Pair({ backend, paired, onPaired, onCancel, userAgent = navigato
   const [label, setLabel] = useState(() => guessLabel(userAgent));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
+  // Which field the error is about, marked invalid and focused; none for a failure of the call.
+  const [field, setField] = useState<"code" | "label" | undefined>();
+  const codeInput = useRef<HTMLInputElement>(null);
+  const labelInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (field === "code") codeInput.current?.focus();
+    if (field === "label") labelInput.current?.focus();
+  }, [field, error]);
+
+  const fail = (message: string, about: "code" | "label" | undefined) => {
+    setError(message);
+    setField(about);
+  };
 
   async function submit(event: Event) {
     event.preventDefault();
     if (busy) return;
     const normalized = normalizeCode(code);
     if (normalized === undefined) {
-      setError(
+      fail(
         `A code is ${String(CODE_LENGTH)} characters, letters and digits, without 0, 1, I, L, O or U. Check it on the watch.`,
+        "code",
       );
       return;
     }
@@ -40,16 +54,17 @@ export function Pair({ backend, paired, onPaired, onCancel, userAgent = navigato
     try {
       name = paired ? undefined : checkLabel(label);
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
+      fail(problem instanceof Error ? problem.message : String(problem), "label");
       return;
     }
     setBusy(true);
     setError(undefined);
+    setField(undefined);
     try {
       const answer = await backend.redeem(normalized, name);
       await onPaired(answer);
     } catch (problem) {
-      setError(explain(problem, "redeem"));
+      fail(explain(problem, "redeem"), undefined);
       setBusy(false);
     }
   }
@@ -70,6 +85,8 @@ export function Pair({ backend, paired, onPaired, onCancel, userAgent = navigato
             <input
               class="code"
               name="code"
+              ref={codeInput}
+              aria-invalid={field === "code" ? true : undefined}
               value={code}
               onInput={(event) => {
                 setCode(event.currentTarget.value);
@@ -80,7 +97,7 @@ export function Pair({ backend, paired, onPaired, onCancel, userAgent = navigato
               enterkeyhint="go"
               maxLength={12}
               required
-              aria-describedby={error === undefined ? undefined : "pair-error"}
+              aria-describedby={error === undefined || field === "label" ? undefined : "pair-error"}
             />
           </label>
           {!paired && (
@@ -88,6 +105,9 @@ export function Pair({ backend, paired, onPaired, onCancel, userAgent = navigato
               <span>Name of this browser</span>
               <input
                 name="label"
+                ref={labelInput}
+                aria-invalid={field === "label" ? true : undefined}
+                aria-describedby={field === "label" ? "pair-error" : undefined}
                 value={label}
                 onInput={(event) => {
                   setLabel(event.currentTarget.value);

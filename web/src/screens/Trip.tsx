@@ -33,7 +33,10 @@ export function Trip({ backend, clock: now, onPlan }: TripProps) {
   // When this page began holding the trip it shows, as the watch's `got`: the age counts from it,
   // so a trip followed a moment ago is not amber for a fetch it has not had the chance to make.
   const since = useRef({ tripId: "", at: 0 });
-  const readNow = useRef<() => void>(() => undefined);
+  // Asks for a read now; `afterSuccess` when this screen's own call has just been answered, which
+  // shows the backend is reachable again: it then ends a failure's backoff, unless the backend
+  // asked for the wait itself (`retry-after`).
+  const readNow = useRef<(afterSuccess: boolean) => void>(() => undefined);
 
   const loadTrips = useCallback(async () => {
     try {
@@ -59,6 +62,10 @@ export function Trip({ backend, clock: now, onPlan }: TripProps) {
     // After a failure, no read before its retry is due (`retry-after` included), whoever asks; after
     // a 401, none at all.
     let blockedUntil = 0;
+    // Whether that wait is the backend's own `retry-after`, which nothing shortens.
+    let serverWait = false;
+    // The active trip of the last answer (its id, or "" for none), to re-read the stored trips when it changes.
+    let lastActive: string | undefined;
 
     const schedule = (ms: number) => {
       clearTimeout(timer);
@@ -84,11 +91,17 @@ export function Trip({ backend, clock: now, onPlan }: TripProps) {
         if (over()) return;
         failures = 0;
         blockedUntil = 0;
+        serverWait = false;
         setError(undefined);
         const timeline = answer.timeline;
-        if (timeline !== null && timeline.tripId !== since.current.tripId) {
+        // A trip shown anew, or again after none: its age counts from now at the earliest.
+        if (timeline === null) since.current = { tripId: "", at: 0 };
+        else if (timeline.tripId !== since.current.tripId) {
           since.current = { tripId: timeline.tripId, at: Math.floor(now() / 1000) };
         }
+        const active = timeline?.tripId ?? "";
+        if (lastActive !== undefined && active !== lastActive) void loadTrips();
+        lastActive = active;
         setRead(timeline === null ? { kind: "none" } : { kind: "trip", timeline });
         setTick(now());
         schedule(nextReadMs(answer.refreshAt, now()));
@@ -105,18 +118,20 @@ export function Trip({ backend, clock: now, onPlan }: TripProps) {
         const after = problem instanceof ApiError && problem.retryAfter !== undefined ? problem.retryAfter * 1000 : 0;
         const wait = Math.max(retryMs(failures, status), after);
         blockedUntil = now() + wait;
+        serverWait = after > 0;
         schedule(wait);
       } finally {
         inFlight = false;
         if (again) {
           again = false;
-          askNow();
+          askNow(false);
         }
       }
     }
 
-    /** A read now, unless a failure's retry is not yet due: then that retry stands. */
-    function askNow() {
+    /** A read now, unless a failure's retry is not yet due: then that retry stands (see `readNow`). */
+    function askNow(afterSuccess: boolean) {
+      if (afterSuccess && !serverWait && blockedUntil !== Infinity) blockedUntil = 0;
       if (over() || now() < blockedUntil) return;
       clearTimeout(timer);
       void go();
@@ -149,15 +164,20 @@ export function Trip({ backend, clock: now, onPlan }: TripProps) {
   async function act(work: () => Promise<void>, action: "activate" | "delete") {
     setBusy(true);
     setActionError(undefined);
+    let done = false;
     try {
       await work();
+      done = true;
     } catch (problem) {
       setActionError(explain(problem, action));
     }
     setBusy(false);
-    readNow.current();
+    readNow.current(done);
     await loadTrips();
+    // The button pressed may be gone with its trip: keep the keyboard's place on the screen.
+    if (done) document.getElementById("trip-title")?.focus();
   }
+
 
   const nowS = Math.floor(tick / 1000);
   const timeline = read.kind === "trip" ? read.timeline : undefined;

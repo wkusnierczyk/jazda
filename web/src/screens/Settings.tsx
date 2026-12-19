@@ -89,6 +89,8 @@ export function Settings({
     }
     setBusy(false);
     await load();
+    // The confirmation's button left with its device: keep the keyboard's place at the list.
+    document.getElementById("devices-title")?.focus();
   }
 
   const nowMs = clock();
@@ -98,7 +100,9 @@ export function Settings({
     <section class="screen" aria-labelledby="settings-title">
       <ScreenHeader id="settings-title" title="Settings" />
       <div class="stack">
-        <h2 class="section">Paired devices</h2>
+        <h2 class="section" id="devices-title" tabIndex={-1}>
+          Paired devices
+        </h2>
         {devices.kind === "loading" && <p class="muted">Reading the devices{"…"}</p>}
         {devices.kind === "error" && <Message tone="bad">{devices.message}</Message>}
         {error !== undefined && <Message tone="bad">{error}</Message>}
@@ -152,7 +156,7 @@ function paired(createdAt: string, nowMs: number): string {
 export function consequence(device: Device, devices: readonly Device[]): string {
   if (devices.length <= 1) return "This is the last paired device: unpairing it deletes your trips with it.";
   if (device.current === true) {
-    const companions = devices.filter((d) => d.kind !== "watch-app");
+    const companions = devices.filter((d) => d.kind === "web-app");
     if (companions.length <= 1) {
       return (
         "This browser is the only one that can plan for your watches: unpaired, it cannot reach them again. " +

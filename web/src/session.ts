@@ -75,6 +75,27 @@ export class Session {
     this.emit(event);
   }
 
+  /**
+   * The backend refused `token`. Another tab, or the installed app, may have paired since and
+   * stored a new token: then this tab takes it, rather than asking for a code and pairing again
+   * over it. Otherwise it forgets the refused one.
+   */
+  private async expire(token: string): Promise<void> {
+    let stored: string | undefined;
+    try {
+      stored = await this.store.load();
+    } catch {
+      stored = undefined;
+    }
+    if (stored !== undefined && stored !== token) {
+      if (this.current !== token) return;
+      this.current = stored;
+      this.emit("paired");
+      return;
+    }
+    await this.forget("expired", token);
+  }
+
   subscribe(listener: (event: SessionEvent) => void): () => void {
     this.listeners.add(listener);
     return () => {
@@ -90,7 +111,7 @@ export class Session {
         return await api.request<T>(method, path, body);
       } catch (error) {
         if (error instanceof ApiError && error.status === 401 && sent !== undefined) {
-          await this.forget("expired", sent);
+          await this.expire(sent);
         }
         throw error;
       }

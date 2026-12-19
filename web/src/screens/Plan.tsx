@@ -91,13 +91,15 @@ export function Plan({ backend, clock, onFollowed }: PlanProps) {
     if (chosen === undefined || following) return;
     setFollowing(true);
     setFollowError(undefined);
+    const mine = generation.current;
     try {
       await backend.follow(chosen);
       if (mounted.current) onFollowed();
     } catch (error) {
       if (!mounted.current) return;
-      setFollowError(explain(error, "follow"));
       setFollowing(false);
+      // Changed the search since: the error is about a connection no longer listed.
+      if (mine === generation.current) setFollowError(explain(error, "follow"));
     }
   }
 

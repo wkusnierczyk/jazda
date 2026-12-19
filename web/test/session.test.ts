@@ -110,6 +110,25 @@ describe("Session", () => {
     expect(events).toEqual(["expired"]);
   });
 
+  it("takes the token another tab has stored since, rather than asking for a code", async () => {
+    const fake = new FakeBackend();
+    const factory = new IDBFactory();
+    const stale = fake.seedPaired();
+    const tab = await Session.open(await openTokenStore(factory));
+    await tab.pair(stale);
+    // Another tab pairs anew and stores its token; this tab's is revoked.
+    const fresh = fake.seedPaired("Other tab");
+    await (await openTokenStore(factory)).save(fresh);
+    fake.devices.splice(0, 2);
+    const events: SessionEvent[] = [];
+    tab.subscribe((event) => events.push(event));
+    const backend = createBackend(tab.guard(createApi({ baseUrl: "", fetch: fake.fetch, token: () => tab.token })));
+    await expect(backend.devices()).rejects.toMatchObject({ status: 401 });
+    expect(tab.token).toBe(fresh);
+    expect(events).toEqual(["paired"]);
+    expect(await backend.devices()).toHaveLength(2);
+  });
+
   it("keeps the token on any other failure", async () => {
     const fake = new FakeBackend();
     const session = new Session(memoryStore(), fake.seedPaired());

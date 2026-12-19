@@ -5,7 +5,7 @@ import { createApi } from "../src/api";
 import { App } from "../src/App";
 import { createBackend } from "../src/backend";
 import type { Leg } from "../src/model";
-import { Settings } from "../src/screens/Settings";
+import { consequence, Settings } from "../src/screens/Settings";
 import { Session } from "../src/session";
 import { memoryStore, type TokenStore } from "../src/token-store";
 import { FakeBackend, fixture, SAMPLE_CODE, SECOND_CODE } from "./fake-backend";
@@ -144,6 +144,17 @@ describe("pairing", () => {
     expect(alert()).toContain("characters that show");
   });
 
+  it("marks and focuses the field an error is about", async () => {
+    await start();
+    await type(input("code"), SAMPLE_CODE);
+    await type(input("label"), "Sample\u2028phone");
+    await submit("code");
+    expect(input("label").getAttribute("aria-invalid")).toBe("true");
+    expect(input("label").getAttribute("aria-describedby")).toBe("pair-error");
+    expect(document.activeElement).toBe(input("label"));
+    expect(input("code").getAttribute("aria-invalid")).toBeNull();
+  });
+
   it("refuses a code of the wrong form without calling the backend", async () => {
     await start();
     await type(input("code"), "K7M3Q0");
@@ -276,6 +287,27 @@ describe("planning", () => {
     fake.failNext("POST", "/api/stops/search", 429, 300);
     await submit("from");
     expect(alert()).toBe("Too many requests. Try again in 5 min.");
+  });
+
+  it("drops a failed follow's message once the search has changed", async () => {
+    await start(fake.seedPaired());
+    await go("#plan");
+    await pickStop("from", "Linden", "Lindenau");
+    await pickStop("to", "Oberwil", "Oberwil");
+    await click(button("Find connections"));
+    const card = root.querySelector<HTMLButtonElement>("button.connection");
+    if (card === null) throw new Error("no card");
+    await click(card);
+    fake.failNext("POST", "/api/trips", 404);
+    const release = fake.hold("POST", "/api/trips");
+    await click(button("Follow on the watch"));
+    await choose("depart");
+    await click(button("Find connections"));
+    expect(root.querySelectorAll("button.connection")).toHaveLength(3);
+    release();
+    await settle();
+    expect(alert()).toBeUndefined();
+    expect(text()).not.toContain("Sending");
   });
 
   it("says when the connection is gone, or the trip limit is reached", async () => {
@@ -415,6 +447,27 @@ describe("the active trip", () => {
     expect(badge?.classList.contains("live")).toBe(true);
   });
 
+  it("counts the age afresh when the same trip is followed again after a while", async () => {
+    const token = fake.seedPaired();
+    fake.seedTrip(fixture("transfer").legs, true, Math.floor(NOW / 1000));
+    await start(token);
+    await click(button("Stop following this trip"));
+    current = NOW + 20 * 60_000;
+    await click(button("Follow"));
+    expect(root.querySelector(".age")?.classList.contains("live")).toBe(true);
+  });
+
+  it("reads again at once after a successful action, ending a failure's backoff the backend did not ask for", async () => {
+    const token = fake.seedPaired();
+    fake.seedTrip(fixture("transfer").legs, false);
+    fake.failNext("GET", "/api/trips/active", 502);
+    await start(token);
+    expect(alert()).toContain("timetable service");
+    await click(button("Follow"));
+    expect(root.querySelector(".legs")).not.toBeNull();
+    expect(alert()).toBeUndefined();
+  });
+
   it("keeps a failed follow's message after the next read", async () => {
     const token = fake.seedPaired();
     fake.seedTrip(fixture("transfer").legs, false);
@@ -491,6 +544,24 @@ describe("devices", () => {
     expect(session.paired).toBe(false);
     expect(heading()).toBe("Pair a watch");
     expect(text()).toContain("unpaired from another device");
+  });
+
+  it("counts only browsers as companions, not a watch face", () => {
+    const device = (id: string, kind: string, current = false) => ({
+      id,
+      kind,
+      label: id,
+      createdAt: "2026-03-11T06:00:00.000Z",
+      lastSeenAt: null,
+      current,
+    });
+    const self = device("phone", "web-app", true);
+    expect(consequence(self, [self, device("watch", "watch-app"), device("face", "watch-face")])).toContain(
+      "Unpair the watches first",
+    );
+    expect(consequence(self, [self, device("laptop", "web-app"), device("watch", "watch-app")])).toContain(
+      "forgets its pairing",
+    );
   });
 
   it("warns that unpairing the only browser leaves the watches out of reach", async () => {

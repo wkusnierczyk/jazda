@@ -98,16 +98,24 @@ export function Confirmable({
       <div class="confirm" role="group" aria-label={`${name}?`}>
         <span>{question}</span>
         <div class="actions">
-          <button type="button" class="primary danger" disabled={busy} onClick={onConfirm}>
+          {/* aria-disabled, not disabled, while busy: a disabled button drops the focus it holds. */}
+          <button
+            type="button"
+            class="primary danger"
+            aria-disabled={busy}
+            onClick={() => {
+              if (!busy) onConfirm();
+            }}
+          >
             {confirm}
           </button>
           <button
             type="button"
             class="secondary"
             ref={keep}
-            disabled={busy}
+            aria-disabled={busy}
             onClick={() => {
-              toggle(false);
+              if (!busy) toggle(false);
             }}
           >
             Keep
