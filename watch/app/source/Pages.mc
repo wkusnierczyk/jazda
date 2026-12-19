@@ -63,6 +63,7 @@ module Pages {
                 }
             }
             out.add(new Line(Look.BAR, "", colour).filled(progress(ride, a, now)));
+            addTimetableOnly(out, ride);
             out.add(new Line(Look.HINT, text(Rez.Strings.PlanAgain), Look.MUTED));
             return out;
         }
@@ -151,23 +152,17 @@ module Pages {
     // ---- Stops --------------------------------------------------------------------------------------
 
     // The Stops page: the ride in focus, its line and ends as the title, "Cancelled" or "Timetable
-    // only" when so, and a row for each of its stops.
+    // only" when so, and its stops, each made a row only when drawn (StopsPage.row), so that a long
+    // ride costs only the rows that fit.
     function stops(t as Dictionary<String, Object?>, a as TripAt, now as Number) as StopsPage {
         var ride = Trip.rides(t)[a.ride];
-        var page = new StopsPage();
+        var page = new StopsPage(ride, nextStop(ride, now));
         page.lines.add(new Line(Look.TITLE, format(Rez.Strings.StopsTitle, [ride.get("line") as String,
             Trip.firstStop(ride).get("n") as String, Trip.lastStop(ride).get("n") as String]), Look.MUTED));
         if (Trip.isCancelled(ride)) {
             page.lines.add(new Line(Look.NOTE, text(Rez.Strings.RideCancelled), Look.RED));
         }
         addTimetableOnly(page.lines, ride);
-        var all = ride.get("stops") as Array<Dictionary<String, Object?>>;
-        page.next = nextStop(ride, now);
-        for (var i = 0; i < all.size(); i++) {
-            var s = all[i];
-            var state = Trip.isCancelled(s) ? DROPPED : i == page.next ? NEXT : i < page.next || page.next < 0 ? PASSED : AHEAD;
-            page.rows.add(new StopRow(s.get("n") as String, Home.clock(Trip.expected(s, i == 0 ? "dep" : "arr")), state));
-        }
         return page;
     }
 
@@ -412,13 +407,27 @@ class StopRow {
     }
 }
 
-// The Stops page: its title and notes, a row for each stop, and the next one's index (-1 for none).
+// The Stops page: its title and notes, the ride whose stops it lists, how many, and the next one's
+// index (-1 for none).
 class StopsPage {
 
     var lines as Array<Line> = [] as Array<Line>;
-    var rows as Array<StopRow> = [] as Array<StopRow>;
-    var next as Number = -1;
+    var ride as Dictionary<String, Object?>;
+    var count as Number;
+    var next as Number;
 
-    function initialize() {
+    function initialize(ride as Dictionary<String, Object?>, next as Number) {
+        self.ride = ride;
+        self.count = (ride.get("stops") as Array<Object?>).size();
+        self.next = next;
+    }
+
+    // Stop i's row: its name, its expected time (the departure at the boarding stop, the arrival at
+    // the others), and passed, next, ahead or no longer served.
+    function row(i as Number) as StopRow {
+        var s = (ride.get("stops") as Array<Dictionary<String, Object?>>)[i];
+        var state = Trip.isCancelled(s) ? Pages.DROPPED : i == next ? Pages.NEXT
+            : i < next || next < 0 ? Pages.PASSED : Pages.AHEAD;
+        return new StopRow(s.get("n") as String, Home.clock(Trip.expected(s, i == 0 ? "dep" : "arr")), state);
     }
 }

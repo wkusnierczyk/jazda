@@ -117,7 +117,11 @@ module TripTest {
         t = sample(); t.put("fetchedAt", 1577836799); cases += bad(t, "fetchedAt before 2020");
         t = sample(); stop(t, 1, 0).put("dep", [0, 1773296040]); cases += bad(t, "a planned time of 0");
         t = sample(); stop(t, 1, 1).put("arr", [1773296820, -1]); cases += bad(t, "an expected time below 0");
-        return cases == 25;
+        t = fixture(Rez.JsonData.transfer); stop(t, 1, 1).remove("arr"); cases += bad(t, "a stop between with no arrival");
+        t = fixture(Rez.JsonData.transfer); stop(t, 1, 1).remove("dep"); cases += bad(t, "a stop between with no departure");
+        t = sample(); ride(t, 0).put("min", 601); cases += bad(t, "a walk over 600 minutes");
+        t = sample(); ride(t, 0).put("min", 2147483647); cases += bad(t, "a walk that overflows in seconds");
+        return cases == 29;
     }
 
     function bad(t as Dictionary<String, Object?>, what as String) as Number {

@@ -74,7 +74,8 @@ module PagesTest {
     function theLeaveTimeIsRoundedDown(logger as Logger) as Boolean {
         var t = fixture(Rez.JsonData.transfer);
         ((leg(t, 1).get("stops") as Array<Dictionary<String, Object?>>)[0]).put("dep", [DEP0, DEP0 + 30]);
-        return Pages.countdown(t, LEAVE - 120).equals("Leave in 2 min");
+        // Unrounded, the leave time would be 30 s later, and this "Leave in 2 min".
+        return Pages.countdown(t, LEAVE - 90).equals("Leave in 1 min");
     }
 
     // No walk first, or a walk of 0 minutes: the departure, a count or past 60 minutes its time.
@@ -150,6 +151,15 @@ module PagesTest {
             "Timetable only", "Trip removed in 59 min"], "arrived by bus");
     }
 
+    // A disruption with the ride in focus a bus with no live data: still "Timetable only".
+    (:test)
+    function disruptedTimetableOnly(logger as Logger) as Boolean {
+        var t = fixture(Rez.JsonData.no_live_data);
+        leg(t, 1).put("marginMin", -1);
+        return same(nowPage(t, 1773333180 + 60), ["CONNECTION LOST", "Connection lost", "1 min short at Bergdorf",
+            "Timetable only", "Plan again in the web app"], "missed, onto a bus");
+    }
+
     (:test)
     function nowDisrupted(logger as Logger) as Boolean {
         var t = fixture(Rez.JsonData.transfer);
@@ -193,8 +203,8 @@ module PagesTest {
         same(words(p.lines), ["IC 41 · Lindenau → Bergdorf"], "title");
         Test.assertEqual(p.next, 1);
         Test.assertEqual(states(p).toString(), [Pages.PASSED, Pages.NEXT, Pages.AHEAD].toString());
-        Test.assertEqual(p.rows[0].time, Home.clock(DEP0));
-        return p.rows[1].name.equals("Mühlegg") && p.rows[1].time.equals(Home.clock(1773300000));
+        Test.assertEqual(p.row(0).time, Home.clock(DEP0));
+        return p.row(1).name.equals("Mühlegg") && p.row(1).time.equals(Home.clock(1773300000));
     }
 
     // At the change, the next ride, nothing passed; once arrived, everything passed.
@@ -223,8 +233,8 @@ module PagesTest {
 
     function states(p as StopsPage) as Array<Number> {
         var out = [] as Array<Number>;
-        for (var i = 0; i < p.rows.size(); i++) {
-            out.add(p.rows[i].state);
+        for (var i = 0; i < p.count; i++) {
+            out.add(p.row(i).state);
         }
         return out;
     }

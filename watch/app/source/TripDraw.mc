@@ -115,8 +115,8 @@ module TripDraw {
         }
         var row = dc.getFontHeight(Look.ROW_FONT) + space;
         var capacity = (bottom - top - titles) / row;
-        var first = Pages.window(p.rows.size(), p.next, capacity);
-        var shown = p.rows.size() - first;
+        var first = Pages.window(p.count, p.next, capacity);
+        var shown = p.count - first;
         if (shown > capacity) {
             shown = capacity > 0 ? capacity : 0;
         }
@@ -128,7 +128,7 @@ module TripDraw {
             y += h + space;
         }
         for (var i = first; i < first + shown; i++) {
-            drawStop(dc, size, p.rows[i], status, y, row - space);
+            drawStop(dc, size, p.row(i), status, y, row - space);
             y += row;
         }
     }
@@ -192,40 +192,50 @@ module TripDraw {
             return;
         }
         dc.setColor(colour, Graphics.COLOR_TRANSPARENT);
+        // The system fonts have no arrow (SDK 9.3.1, the epix 2 Pro's): where the words have one, it is
+        // drawn between the words before it and after it, a share of the font's height wide.
         var at = words.find(ARROW);
-        if (at == null) {
-            // Words too wide in their font take a smaller one, up to SHRINK sizes down, before they are cut.
-            var f = font;
-            for (var i = 0; i < SHRINK && dc.getTextWidthInPixels(words, f) > w; i++) {
-                var smaller = Look.smaller(f);
-                if (smaller == null) {
-                    break;
-                }
-                f = smaller;
+        var left = at != null ? words.substring(0, at) as String : words;
+        var right = at != null ? words.substring(at + ARROW.length(), words.length()) as String : "";
+        // Words too wide in their font take a smaller one, up to SHRINK sizes down, before they are cut.
+        var f = font;
+        for (var i = 0; i < SHRINK && measure(dc, left, right, at != null, f) > w; i++) {
+            var smaller = Look.smaller(f);
+            if (smaller == null) {
+                break;
             }
-            dc.drawText(size / 2, top + (h - dc.getFontHeight(f)) / 2, f, fit(words, f, w, dc.getFontHeight(f)),
-                Graphics.TEXT_JUSTIFY_CENTER);
+            f = smaller;
+        }
+        var fh = dc.getFontHeight(f);
+        var y = top + (h - fh) / 2;
+        if (at == null) {
+            dc.drawText(size / 2, y, f, fit(words, f, w, fh), Graphics.TEXT_JUSTIFY_CENTER);
             return;
         }
-        // The system fonts have no arrow (SDK 9.3.1, the epix 2 Pro's): it is drawn, between the words
-        // before it and after it, each cut to half the width left when they do not fit.
-        var left = words.substring(0, at) as String;
-        var right = words.substring(at + ARROW.length(), words.length()) as String;
-        var arrow = h * 3 / 5;
-        var gap = h / 6;
-        var wl = dc.getTextWidthInPixels(left, font);
-        var wr = dc.getTextWidthInPixels(right, font);
+        var arrow = fh * 3 / 5;
+        var gap = fh / 6;
         var room = w - arrow;
-        if (wl + wr > room) {
-            left = fit(left, font, room / 2, h);
-            right = fit(right, font, room / 2, h);
-            wl = dc.getTextWidthInPixels(left, font);
-            wr = dc.getTextWidthInPixels(right, font);
+        if (measure(dc, left, right, true, f) > w) {
+            left = fit(left, f, room / 2, fh);
+            right = fit(right, f, room / 2, fh);
         }
+        var wl = dc.getTextWidthInPixels(left, f);
+        var wr = dc.getTextWidthInPixels(right, f);
         var x = (size - wl - wr - arrow) / 2;
-        dc.drawText(x, top, font, left, Graphics.TEXT_JUSTIFY_LEFT);
-        drawArrow(dc, x + wl + gap, top + h * 13 / 25, arrow - 2 * gap, h);
-        dc.drawText(x + wl + arrow, top, font, right, Graphics.TEXT_JUSTIFY_LEFT);
+        dc.drawText(x, y, f, left, Graphics.TEXT_JUSTIFY_LEFT);
+        drawArrow(dc, x + wl + gap, y + fh * 13 / 25, arrow - 2 * gap, fh);
+        dc.drawText(x + wl + arrow, y, f, right, Graphics.TEXT_JUSTIFY_LEFT);
+    }
+
+    // The width of a line's words in font f, with the drawn arrow between left and right when it has
+    // one.
+    function measure(dc as Graphics.Dc, left as String, right as String, arrow as Boolean, f as Graphics.FontDefinition)
+            as Number {
+        var w = dc.getTextWidthInPixels(left, f);
+        if (arrow) {
+            w += dc.getTextWidthInPixels(right, f) + dc.getFontHeight(f) * 3 / 5;
+        }
+        return w;
     }
 
     // words cut to w with an ellipsis, or nothing when not even that fits.

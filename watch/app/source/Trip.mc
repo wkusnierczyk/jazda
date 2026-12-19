@@ -30,10 +30,14 @@ module Trip {
     // one is caught; the latest is the most a Number holds.
     const TIME_LEAST = 1577836800;
 
+    // The longest walk the contract allows, in minutes: the countdown multiplies it by 60.
+    const WALK_MOST = 600;
+
     // Whether t is a timeline this app can read: every field the app reads there and of its type, at
     // least one ride, each ride from a boarding stop with a departure to an alighting stop with an
-    // arrival. Fields it does not read (lat, lon, heldPct) are not checked. A v other than VERSION is
-    // OUTDATED whatever follows, since a later format may change anything.
+    // arrival, the stops between with both, a walk of at most WALK_MOST minutes. Fields it does not
+    // read (lat, lon) are not checked, nor heldPct and cancelled, which are read only for their value.
+    // A v other than VERSION is OUTDATED whatever follows, since a later format may change anything.
     function check(t as Object?) as Number {
         if (!(t instanceof Dictionary)) {
             return BAD;
@@ -67,7 +71,8 @@ module Trip {
                 }
                 rides++;
             } else if ("walk".equals(kind)) {
-                if (!(l.get("to") instanceof String) || !isCount(l.get("min"))) {
+                var min = l.get("min");
+                if (!(l.get("to") instanceof String) || !isCount(min) || (min as Number) > WALK_MOST) {
                     return BAD;
                 }
             } else if ("transfer".equals(kind)) {
@@ -101,14 +106,15 @@ module Trip {
             var s = stop as Dictionary<String, Object?>;
             var arr = s.get("arr");
             var dep = s.get("dep");
+            // Every stop but the boarding one has an arrival, every one but the alighting one a
+            // departure (contract/README.md): the pages read them.
             if (!(s.get("n") instanceof String) || !isPlatform(s.get("pl"))
                     || (arr != null && !isPair(arr)) || (dep != null && !isPair(dep))
-                    || (arr == null && dep == null)) {
+                    || (i > 0 && arr == null) || (i < n - 1 && dep == null)) {
                 return false;
             }
         }
-        return (all[0] as Dictionary<String, Object?>).get("dep") != null
-            && (all[n - 1] as Dictionary<String, Object?>).get("arr") != null;
+        return true;
     }
 
     // [planned, expected], both Unix seconds.
