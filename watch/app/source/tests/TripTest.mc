@@ -2,8 +2,8 @@ import Toybox.Lang;
 import Toybox.Test;
 import Toybox.WatchUi;
 
-// Trip: the contract's fixtures pass the check and give their essentials, span and header; what is not
-// a timeline this app can read does not pass.
+// Trip: the contract's fixtures pass the check and give their span and header; what is not a timeline
+// this app can read does not pass.
 (:test)
 module TripTest {
 
@@ -45,35 +45,6 @@ module TripTest {
             Test.assertEqualMessage(Trip.check(fixture(all[i])), Trip.OK, "fixture " + i);
         }
         return Trip.check(sample()) == Trip.OK;
-    }
-
-    (:test)
-    function theDirectRidesEssentials(logger as Logger) as Boolean {
-        var s = Trip.summary(fixture(Rez.JsonData.direct));
-        return same(s, ["S 23", "Talmatt", "Seewil", "2", 1773296040, "Talmatt", 1773296940, 0]);
-    }
-
-    // The first ride's line, the last ride's alighting stop, one change between; expected times.
-    (:test)
-    function theTransfersEssentials(logger as Logger) as Boolean {
-        var s = Trip.summary(fixture(Rez.JsonData.transfer));
-        return same(s, ["IC 41", "Seeburg", "Lindenau", "7", 1773297840, "Oberwil", 1773303660, 1]);
-    }
-
-    // A walk after the last ride: the trip's end is still the last ride's.
-    (:test)
-    function aWalkAfterTheLastRide(logger as Logger) as Boolean {
-        var s = Trip.summary(fixture(Rez.JsonData.no_live_data));
-        return same(s, ["IR 35", "Talmatt", "Seeburg", "3", 1773331500, "Alpweid", 1773334920, 1]);
-    }
-
-    // A boarding stop with no platform: none in the summary.
-    (:test)
-    function aBoardingStopWithNoPlatform(logger as Logger) as Boolean {
-        var t = sample();
-        stop(t, 1, 0).remove("pl");
-        Test.assertEqual(Trip.check(t), Trip.OK);
-        return Trip.summary(t).get(:fromPl) == null;
     }
 
     // From an hour before the first expected departure to the last expected arrival.
@@ -146,22 +117,15 @@ module TripTest {
         t = sample(); t.put("fetchedAt", 1577836799); cases += bad(t, "fetchedAt before 2020");
         t = sample(); stop(t, 1, 0).put("dep", [0, 1773296040]); cases += bad(t, "a planned time of 0");
         t = sample(); stop(t, 1, 1).put("arr", [1773296820, -1]); cases += bad(t, "an expected time below 0");
-        return cases == 25;
+        t = fixture(Rez.JsonData.transfer); stop(t, 1, 1).remove("arr"); cases += bad(t, "a stop between with no arrival");
+        t = fixture(Rez.JsonData.transfer); stop(t, 1, 1).remove("dep"); cases += bad(t, "a stop between with no departure");
+        t = sample(); ride(t, 0).put("min", 601); cases += bad(t, "a walk over 600 minutes");
+        t = sample(); ride(t, 0).put("min", 2147483647); cases += bad(t, "a walk that overflows in seconds");
+        return cases == 29;
     }
 
     function bad(t as Dictionary<String, Object?>, what as String) as Number {
         Test.assertEqualMessage(Trip.check(t), Trip.BAD, what);
         return 1;
-    }
-
-    function same(s as Dictionary<Symbol, String or Number or Null>, want as Array<String or Number>) as Boolean {
-        var keys = [:line, :dir, :from, :fromPl, :dep, :to, :arr, :changes] as Array<Symbol>;
-        for (var i = 0; i < keys.size(); i++) {
-            var got = s.get(keys[i]);
-            var w = want[i];
-            var ok = w instanceof String ? (w as String).equals(got) : w == got;
-            Test.assertMessage(ok, keys[i].toString() + ": got " + got + ", want " + w);
-        }
-        return true;
     }
 }

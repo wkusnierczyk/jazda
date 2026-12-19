@@ -1,7 +1,8 @@
 import Toybox.Lang;
 import Toybox.Test;
 
-// Layout.centredTops: the home screen's block of lines, centred.
+// Layout.centredTops: the home screen's block of lines, centred; Layout.chord: the width a round
+// screen leaves a line.
 (:test)
 module LayoutTest {
 
@@ -36,6 +37,16 @@ module LayoutTest {
     function floorHalfRoundsDown(logger as Logger) as Boolean {
         return same([Layout.floorHalf(4), Layout.floorHalf(3), Layout.floorHalf(0),
             Layout.floorHalf(-1), Layout.floorHalf(-2), Layout.floorHalf(-3)], [2, 1, 0, -1, -1, -2]);
+    }
+
+    // Across the middle, the whole width; at the rim, none; between, the band's farther edge counts.
+    (:test)
+    function theChordOfARoundScreen(logger as Logger) as Boolean {
+        Test.assertEqual(Layout.chord(416, 200, 216), 415);
+        Test.assertEqual(Layout.chord(416, 0, 20), 0);
+        Test.assertEqual(Layout.chord(400, 100, 120), 346);
+        Test.assertEqual(Layout.chord(400, 280, 300), 346);
+        return Layout.chord(400, -10, 30) == 0;
     }
 
     function same(got as Array<Number>, want as Array<Number>) as Boolean {
