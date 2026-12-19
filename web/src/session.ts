@@ -1,0 +1,99 @@
+/**
+ * This browser's pairing: the device token, kept in a `TokenStore` and read by the backend client
+ * at each request. A `401` to a request that carried the token means the backend no longer knows
+ * it (this browser was unpaired from another device, or its user ended): the session forgets it,
+ * and the app asks for a code again.
+ */
+import { type Api, ApiError } from "./api";
+import type { TokenStore } from "./token-store";
+
+export type SessionEvent = "paired" | "unpaired" | "expired";
+
+export class Session {
+  private current: string | undefined;
+  private readonly listeners = new Set<(event: SessionEvent) => void>();
+
+  constructor(
+    private readonly store: TokenStore,
+    token?: string,
+  ) {
+    this.current = token;
+  }
+
+  /** Reads the stored token; a store that fails to read leaves the browser unpaired. */
+  static async open(store: TokenStore): Promise<Session> {
+    let token: string | undefined;
+    try {
+      token = await store.load();
+    } catch (error) {
+      console.warn("The stored pairing could not be read:", error);
+    }
+    return new Session(store, token);
+  }
+
+  get token(): string | undefined {
+    return this.current;
+  }
+
+  get paired(): boolean {
+    return this.current !== undefined;
+  }
+
+  /** Whether the pairing outlives the page. */
+  get persistent(): boolean {
+    return this.store.persistent;
+  }
+
+  /** Keeps a new token. It is used at once; a store that fails to write keeps it for this page only. */
+  async pair(token: string): Promise<boolean> {
+    this.current = token;
+    let kept = this.store.persistent;
+    try {
+      await this.store.save(token);
+    } catch (error) {
+      console.warn("The pairing could not be stored:", error);
+      kept = false;
+    }
+    this.emit("paired");
+    return kept;
+  }
+
+  /** Forgets the token: `unpaired` when the user unpaired this browser, `expired` when the backend refused it. */
+  async forget(event: Exclude<SessionEvent, "paired"> = "unpaired"): Promise<void> {
+    if (this.current === undefined) return;
+    this.current = undefined;
+    try {
+      await this.store.clear();
+    } catch (error) {
+      console.warn("The stored pairing could not be cleared:", error);
+    }
+    this.emit(event);
+  }
+
+  subscribe(listener: (event: SessionEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  /** The client, with a `401` to a request that carried this session's token forgetting it. */
+  guard(api: Api): Api {
+    const request = async <T>(method: Parameters<Api["request"]>[0], path: string, body?: unknown): Promise<T> => {
+      const sent = this.current;
+      try {
+        return await api.request<T>(method, path, body);
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401 && sent !== undefined && sent === this.current) {
+          await this.forget("expired");
+        }
+        throw error;
+      }
+    };
+    return { request, health: () => request("GET", "/api/health") };
+  }
+
+  private emit(event: SessionEvent): void {
+    for (const listener of this.listeners) listener(event);
+  }
+}

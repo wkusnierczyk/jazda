@@ -1,0 +1,91 @@
+import { IDBFactory } from "fake-indexeddb";
+import { describe, expect, it } from "vitest";
+import { ApiError, createApi } from "../src/api";
+import { createBackend } from "../src/backend";
+import { Session, type SessionEvent } from "../src/session";
+import { memoryStore, openTokenStore, type TokenStore } from "../src/token-store";
+import { FakeBackend } from "./fake-backend";
+
+describe("the token store", () => {
+  it("keeps the token in IndexedDB across openings, as a page and its worker would share it", async () => {
+    const factory = new IDBFactory();
+    const first = await openTokenStore(factory);
+    expect(first.persistent).toBe(true);
+    expect(await first.load()).toBeUndefined();
+    await first.save("jz1.sample.token");
+    const second = await openTokenStore(factory);
+    expect(await second.load()).toBe("jz1.sample.token");
+    await second.clear();
+    expect(await (await openTokenStore(factory)).load()).toBeUndefined();
+  });
+
+  it("falls back to memory without IndexedDB, or when it refuses to open", async () => {
+    expect((await openTokenStore(undefined)).persistent).toBe(false);
+    const refusing = {
+      open: () => {
+        throw new DOMException("refused", "SecurityError");
+      },
+    } as unknown as IDBFactory;
+    const store = await openTokenStore(refusing);
+    expect(store.persistent).toBe(false);
+    await store.save("t");
+    expect(await store.load()).toBe("t");
+  });
+});
+
+function failingStore(): TokenStore {
+  return {
+    persistent: true,
+    load: () => Promise.reject(new Error("broken")),
+    save: () => Promise.reject(new Error("broken")),
+    clear: () => Promise.reject(new Error("broken")),
+  };
+}
+
+describe("Session", () => {
+  it("opens with the stored token, keeps a new one and forgets it", async () => {
+    const store = memoryStore();
+    await store.save("stored");
+    const session = await Session.open(store);
+    expect(session.token).toBe("stored");
+    const events: SessionEvent[] = [];
+    session.subscribe((event) => events.push(event));
+    await session.pair("new");
+    expect(await store.load()).toBe("new");
+    await session.forget();
+    expect(session.paired).toBe(false);
+    expect(await store.load()).toBeUndefined();
+    expect(events).toEqual(["paired", "unpaired"]);
+  });
+
+  it("works for the page when the store fails, and says the pairing was not kept", async () => {
+    const session = await Session.open(failingStore());
+    expect(session.paired).toBe(false);
+    expect(await session.pair("t")).toBe(false);
+    expect(session.token).toBe("t");
+  });
+
+  it("forgets the token on a 401 to a request that carried it, and passes the error on", async () => {
+    const fake = new FakeBackend();
+    const token = fake.seedPaired();
+    const session = new Session(memoryStore(), token);
+    const backend = createBackend(session.guard(createApi({ baseUrl: "", fetch: fake.fetch, token: () => session.token })));
+    const events: SessionEvent[] = [];
+    session.subscribe((event) => events.push(event));
+    expect(await backend.devices()).toHaveLength(2);
+    // Revoked from elsewhere: every device of the user goes.
+    fake.devices.length = 0;
+    await expect(backend.devices()).rejects.toBeInstanceOf(ApiError);
+    expect(session.paired).toBe(false);
+    expect(events).toEqual(["expired"]);
+  });
+
+  it("keeps the token on any other failure", async () => {
+    const fake = new FakeBackend();
+    const session = new Session(memoryStore(), fake.seedPaired());
+    const backend = createBackend(session.guard(createApi({ baseUrl: "", fetch: fake.fetch, token: () => session.token })));
+    fake.failNext("GET", "/api/devices", 503, 10);
+    await expect(backend.devices()).rejects.toMatchObject({ status: 503, retryAfter: 10 });
+    expect(session.paired).toBe(true);
+  });
+});

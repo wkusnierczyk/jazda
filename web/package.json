@@ -5,17 +5,21 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
-    "build": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.sw.json && tsc --noEmit -p test/tsconfig.json && tsc --noEmit -p tsconfig.node.json && vite build",
+    "build": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.sw.json && tsc --noEmit -p test/tsconfig.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p e2e/tsconfig.json && vite build",
     "test": "vitest run",
     "dev": "vite",
     "preview": "vite preview",
     "lint": "eslint --max-warnings 0 .",
-    "icons": "sh scripts/icons.sh"
+    "icons": "sh scripts/icons.sh",
+    "e2e": "npm run build && playwright test",
+    "e2e:backend": "npm run build && E2E=backend playwright test"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@playwright/test": "1.65.2",
     "@types/node": "26.6.12",
     "eslint": "10.17.0",
+    "fake-indexeddb": "6.2.9",
     "happy-dom": "21.0.4",
     "typescript": "6.0.3",
     "typescript-eslint": "8.76.0",
