@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": [
+      "es2024"
+    ],
+    "types": [
+      "node"
+    ]
+  },
+  "include": [
+    "vite.config.ts",
+    "build/**/*.ts",
+    "src/config.ts",
+    "src/sw/shared.ts"
+  ],
+  "exclude": []
+}
