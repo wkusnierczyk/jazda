@@ -1,0 +1,82 @@
+/* Phone-first: one column at phone width, the iPhone home screen's and the Android wrapper's, that
+   stays a column on a wider screen. The system's fonts and its light or dark scheme. */
+:root {
+  color-scheme: light dark;
+  --brand: #1d3b5c;
+  --bg: #ffffff;
+  --fg: #14202c;
+  --muted: #5b6b7b;
+  --ok: #1f7a3a;
+  --bad: #b3261e;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 100%;
+  line-height: 1.45;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1620;
+    --fg: #e6edf3;
+    --muted: #9aa8b6;
+    --ok: #6fcf8a;
+    --bad: #f2a29c;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  max-width: 32rem;
+  margin: 0 auto;
+  /* Clear of the notch and the home indicator when installed (viewport-fit=cover). */
+  padding: env(safe-area-inset-top) max(1rem, env(safe-area-inset-right)) env(safe-area-inset-bottom)
+    max(1rem, env(safe-area-inset-left));
+}
+
+.bar {
+  padding: 0.75rem 0;
+}
+
+.bar h1 {
+  margin: 0;
+  font-size: 1.5rem;
+  color: var(--brand);
+}
+
+@media (prefers-color-scheme: dark) {
+  .bar h1 {
+    color: var(--fg);
+  }
+}
+
+main {
+  flex: 1;
+}
+
+.status[data-state="up"] {
+  color: var(--ok);
+}
+
+.status[data-state="down"] {
+  color: var(--bad);
+}
+
+footer {
+  padding: 1rem 0;
+  font-size: 0.875rem;
+  color: var(--muted);
+}

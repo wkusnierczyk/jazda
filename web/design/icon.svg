@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- The web app's placeholder icon, the watch app's (watch/app/design/launcher-icon.svg) on a
+       rounded square: a J on the brand blue. For browsers and the "any" icons. -->
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="#1d3b5c"/>
+  <path d="M307 128 V307 A68 68 0 0 1 171 307" fill="none" stroke="#ffffff" stroke-width="51" stroke-linecap="round"/>
+</svg>

@@ -5,7 +5,7 @@
 #   changes                whether a pull request changes more than documentation
 #   contract               the trip timeline's fixtures against its schema (tools/check-contract.mjs)
 #   version                the one version in every tier (tools/check-version.sh), and its tests
-#   backend                npm ci, lint, build, test; a matrix over the npm tiers
+#   backend, web           npm ci, lint, build, test; a matrix over the npm tiers
 #   watch-app              make check-help, make build for every product, make export
 #   watch-app tests (...)  make test, one job per product, in the simulator under a virtual display
 #
@@ -14,9 +14,9 @@
 # base built and tested (playbook, reference/ci.md, Keep a run short). The contract job still runs,
 # since it reads docs/trip-timeline.md. A push to main or dev-* always runs everything.
 #
-# A later tier joins with its scaffold, in its own pull request: the web app (#18) by adding web to the
-# npm tiers' matrix, the same four commands in web/; the watch face by a copy of the watch-app jobs
-# for watch/face; Android by a job of its own on the runner. Nothing here needs a secret: no API key,
+# A later tier joins with its scaffold, in its own pull request, as the web app (#18) joined the npm
+# tiers' matrix: the watch face by a copy of the watch-app jobs for watch/face; Android by a job of
+# its own on the runner. Nothing here needs a secret: no API key,
 # no Cloudflare account, no developer key, so nothing is deployed and nothing is signed for real.
 #
 # The watch jobs run in a container, because the device definitions monkeyc compiles against are
@@ -135,11 +135,13 @@ jobs:
       - name: Check the one version
         run: tools/check-version.sh
 
-  # The npm tiers, one job each: backend now, web with its scaffold (#18), which adds it to the matrix.
-  # Their four commands are the same (docs/development.md, The npm tiers). The backend's tests run in
-  # a local Workers runtime on sample data and need no API key and no Cloudflare account; build
-  # bundles with wrangler deploy --dry-run, which deploys nothing. Wrangler's banner and its usage
-  # metrics are off, so its output is the build's and nothing is sent.
+  # The npm tiers, one job each: the backend and the web app (#18). Their four commands are the same
+  # (docs/development.md, The npm tiers). The backend's tests run in a local Workers runtime on sample
+  # data and need no API key and no Cloudflare account; build bundles with wrangler deploy --dry-run,
+  # which deploys nothing. Wrangler's banner and its usage metrics are off, so its output is the
+  # build's and nothing is sent. The web app's tests run in Node.js with happy-dom for the page, and
+  # its build is Vite's, into web/dist, published nowhere: it calls no backend, and BACKEND_URL is
+  # unset, so the build calls whatever origin serves it.
   npm:
     name: ${{ matrix.tier }}
     needs: changes
@@ -149,7 +151,7 @@ jobs:
       # Every tier's result, even after one fails.
       fail-fast: false
       matrix:
-        tier: [backend]
+        tier: [backend, web]
     defaults:
       run:
         working-directory: ${{ matrix.tier }}

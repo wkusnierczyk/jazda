@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- The maskable and Apple touch icon: full bleed, since the platform cuts its own shape, with the
+       J inside the central safe zone (a circle of 80 % of the width). -->
+  <rect x="0" y="0" width="512" height="512" fill="#1d3b5c"/>
+  <path d="M291 160 V291 A50 50 0 0 1 191 291" fill="none" stroke="#ffffff" stroke-width="38" stroke-linecap="round"/>
+</svg>

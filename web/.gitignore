@@ -1,0 +1,6 @@
+node_modules/
+dist/
+# Local settings: never committed. The web app holds no secret (the API key is the backend's alone),
+# but an address or a token typed for a local run stays out all the same.
+.env
+.env.*
