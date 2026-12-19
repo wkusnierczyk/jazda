@@ -1,4 +1,5 @@
 import Toybox.Lang;
+import Toybox.Math;
 
 // Screen arithmetic, with no Dc, so the unit tests reach it (LayoutTest).
 module Layout {
@@ -18,6 +19,20 @@ module Layout {
             y += heights[i];
         }
         return tops;
+    }
+
+    // The width of a round screen of the given size across a band from top to bottom (exclusive), at
+    // the band's edge farther from the centre, in whole pixels rounded down: what a line drawn in the
+    // band has, rim to rim. 0 for a band that reaches past the screen.
+    function chord(size as Number, top as Number, bottom as Number) as Number {
+        var r = size / 2.0;
+        var a = (top - r).abs();
+        var b = (bottom - r).abs();
+        var d = a > b ? a : b;
+        if (d >= r) {
+            return 0;
+        }
+        return (2 * Math.sqrt(r * r - d * d)).toNumber();
     }
 
     // Half, rounded down, also below zero, where Monkey C's division rounds towards zero.
