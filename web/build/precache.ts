@@ -1,0 +1,82 @@
+/**
+ * The service worker's precache: after the build is written, lists every file in `dist/` but the
+ * worker itself and source maps, names a cache after their contents, and writes both into
+ * `dist/sw.js` in place of `__JAZDA_PRECACHE__` (`src/sw/sw.ts`). A build whose files change gets a
+ * new cache name, so a new worker, which installs them and deletes the old cache (`src/sw/logic.ts`).
+ *
+ * It also fails the build when the worker's chunk imports or exports anything: `/sw.js` is
+ * registered as a classic script, which cannot.
+ */
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+import type { Plugin } from "vite";
+import { CACHE_PREFIX, type Precache } from "../src/sw/shared.ts";
+
+export const SW_FILE = "sw.js";
+export const PLACEHOLDER = "__JAZDA_PRECACHE__";
+
+/** Every file under `dir`, relative to it with `/` separators, sorted. */
+export function listFiles(dir: string): string[] {
+  const out: string[] = [];
+  const walk = (at: string): void => {
+    for (const entry of readdirSync(at, { withFileTypes: true })) {
+      const path = join(at, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.isFile()) out.push(relative(dir, path).split(sep).join("/"));
+    }
+  };
+  walk(dir);
+  return out.sort();
+}
+
+/** Whether a built file is precached: everything but the worker and source maps. */
+export function precached(file: string): boolean {
+  return file !== SW_FILE && !file.endsWith(".map");
+}
+
+/** The precache of these files: their list, and a cache named after their paths and contents. */
+export function precacheFor(files: readonly { path: string; content: Uint8Array }[]): Precache {
+  const kept = files.filter((file) => precached(file.path)).sort((a, b) => (a.path < b.path ? -1 : 1));
+  const hash = createHash("sha256");
+  for (const file of kept) {
+    hash.update(file.path).update("\0").update(file.content).update("\0");
+  }
+  return { cache: CACHE_PREFIX + hash.digest("hex").slice(0, 16), files: kept.map((file) => file.path) };
+}
+
+/** The worker's code with the precache written in; the placeholder must be there exactly once. */
+export function inject(source: string, precache: Precache): string {
+  const parts = source.split(PLACEHOLDER);
+  if (parts.length !== 2) {
+    throw new Error(`${SW_FILE}: expected ${PLACEHOLDER} once, found it ${String(parts.length - 1)} times`);
+  }
+  return parts.join(JSON.stringify(precache));
+}
+
+export function precachePlugin(): Plugin {
+  let outDir = "";
+  return {
+    name: "jazda-precache",
+    apply: "build",
+    configResolved(config) {
+      outDir = join(config.root, config.build.outDir);
+    },
+    generateBundle(_options, bundle) {
+      const sw = bundle[SW_FILE];
+      if (sw?.type !== "chunk") {
+        this.error(`the build has no ${SW_FILE} chunk`);
+      }
+      if (sw.imports.length > 0 || sw.dynamicImports.length > 0 || sw.exports.length > 0) {
+        this.error(`${SW_FILE} must be a classic script: it imports or exports (${[...sw.imports, ...sw.exports].join(", ")})`);
+      }
+    },
+    writeBundle() {
+      const files = listFiles(outDir).map((path) => ({ path, content: readFileSync(join(outDir, path)) }));
+      const precache = precacheFor(files);
+      const swPath = join(outDir, SW_FILE);
+      writeFileSync(swPath, inject(readFileSync(swPath, "utf8"), precache));
+      this.info(`precache ${precache.cache}: ${String(precache.files.length)} files`);
+    },
+  };
+}

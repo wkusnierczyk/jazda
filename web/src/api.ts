@@ -1,0 +1,98 @@
+/**
+ * The backend client: the one way the web app talks to anything (`docs/api.md`).
+ *
+ * JSON in and out; the device token, when there is one, in `Authorization: Bearer`, never in the
+ * URL, since URLs end up in logs; no cookies and no HTTP cache, as the backend answers `no-store`.
+ * A failure is an `ApiError` with the status code, which is what a caller acts on (`docs/api.md`,
+ * *Conventions*); `0` for no answer at all.
+ */
+
+/** The body of `GET /api/health`, as the backend writes it. */
+export interface Health {
+  status: "ok";
+  version: string;
+}
+
+export class ApiError extends Error {
+  /** The HTTP status, or 0 when no answer came (offline, DNS, a refused connection). */
+  readonly status: number;
+  /** Seconds to wait, from `retry-after` on a `429` or a `503`; undefined when not given. */
+  readonly retryAfter: number | undefined;
+
+  constructor(status: number, message: string, retryAfter?: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.retryAfter = retryAfter;
+  }
+}
+
+export type Method = "GET" | "POST" | "PUT" | "DELETE";
+
+export interface ApiOptions {
+  /** The backend's origin, or empty for the web app's own (`src/config.ts`). */
+  baseUrl: string;
+  /** The device token, read at each request; undefined before the web app is paired. */
+  token?: () => string | undefined;
+  /** For tests; the browser's `fetch` by default. */
+  fetch?: typeof fetch;
+}
+
+export interface Api {
+  /** One call; `path` starts with `/api/`. Resolves to the JSON body, or undefined for a `204`. */
+  request<T>(method: Method, path: string, body?: unknown): Promise<T>;
+  health(): Promise<Health>;
+}
+
+function retryAfterSeconds(response: Response): number | undefined {
+  const value = response.headers.get("retry-after");
+  if (value === null || !/^\d+$/.test(value.trim())) return undefined;
+  return Number(value.trim());
+}
+
+async function errorMessage(response: Response): Promise<string> {
+  try {
+    const body: unknown = await response.json();
+    if (typeof body === "object" && body !== null && "error" in body && typeof body.error === "string") {
+      return body.error;
+    }
+  } catch {
+    // Not JSON: the status says what happened.
+  }
+  return `HTTP ${String(response.status)}`;
+}
+
+export function createApi(options: ApiOptions): Api {
+  const doFetch = options.fetch ?? ((input, init) => fetch(input, init));
+
+  async function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
+    if (!path.startsWith("/api/")) {
+      throw new Error(`the web app calls the backend's /api/ only: ${path}`);
+    }
+    const headers = new Headers({ accept: "application/json" });
+    const token = options.token?.();
+    if (token !== undefined && token !== "") headers.set("authorization", `Bearer ${token}`);
+    const init: RequestInit = { method, headers, credentials: "omit", cache: "no-store" };
+    if (body !== undefined) {
+      headers.set("content-type", "application/json");
+      init.body = JSON.stringify(body);
+    }
+
+    let response: Response;
+    try {
+      response = await doFetch(options.baseUrl + path, init);
+    } catch (cause) {
+      throw new ApiError(0, cause instanceof Error ? cause.message : "no answer from the backend");
+    }
+    if (!response.ok) {
+      throw new ApiError(response.status, await errorMessage(response), retryAfterSeconds(response));
+    }
+    if (response.status === 204) return undefined as T;
+    return (await response.json()) as T;
+  }
+
+  return {
+    request,
+    health: () => request<Health>("GET", "/api/health"),
+  };
+}
