@@ -4,3 +4,5 @@ dist/
 # but an address or a token typed for a local run stays out all the same.
 .env
 .env.*
+# Playwright's output: npm run e2e (playwright.config.ts).
+e2e-results/

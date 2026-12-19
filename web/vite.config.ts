@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { defineConfig } from "vitest/config";
+import { cspPlugin } from "./build/csp.ts";
 import { precachePlugin, SW_FILE } from "./build/precache.ts";
 import { parseBackendUrl } from "./src/config.ts";
 
@@ -36,7 +37,7 @@ export default defineConfig(({ command }) => ({
       },
     },
   },
-  plugins: [precachePlugin()],
+  plugins: [cspPlugin(backendUrl), precachePlugin()],
   server: {
     proxy: { "/api/": { target: devBackend, changeOrigin: true } },
   },

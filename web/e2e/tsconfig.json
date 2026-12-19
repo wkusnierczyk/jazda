@@ -1,0 +1,9 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["es2024", "dom", "dom.iterable"],
+    "types": ["node"]
+  },
+  "include": ["./**/*.ts", "../playwright.config.ts", "../test/fake-backend.ts", "../src/**/*.ts", "../build/**/*.ts", "../vite.config.ts"],
+  "exclude": ["../src/sw/sw.ts"]
+}
