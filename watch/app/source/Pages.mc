@@ -65,7 +65,11 @@ module Pages {
                     out.add(new Line(Look.MAIN, format(Rez.Strings.Skips, [line, a.causeStop as String]), Look.WHITE));
                 }
             }
-            out.add(new Line(Look.BAR, "", colour).filled(progress(ride, a, now)));
+            // Stalled, the bar stops where the trip did: empty short of a ride it cannot board, full at a
+            // change it cannot make.
+            var stuck = stalled(t, a);
+            var fill = stuck < 0 ? progress(ride, a, now) : stuck == a.causeAt ? 0 : 1000;
+            out.add(new Line(Look.BAR, "", colour).filled(fill));
             addTimetableOnly(out, ride);
             out.add(new Line(Look.HINT, text(Rez.Strings.PlanAgain), Look.MUTED));
             return out;
@@ -160,19 +164,19 @@ module Pages {
     // The Stops page: the ride in focus, its line and ends as the title, "Cancelled" or "Timetable
     // only" when so, and its stops, each made a row only when drawn (StopsPage.row), so that a long
     // ride costs only the rows that fit.
-    // Once the clock is past a missed change, the rides after it are not under way: the page keeps to
-    // the ride after the change, marked missed, with none of its stops passed or next.
+    // Once the clock has reached the disruption (Pages.stalled), the page keeps to the ride the trip
+    // cannot get onto, marked, with none of its stops passed or next.
     function stops(t as Dictionary<String, Object?>, a as TripAt, now as Number) as StopsPage {
-        var behind = missedBehind(a);
-        var ride = Trip.rides(t)[behind ? a.causeAt + 1 : a.ride];
-        var page = new StopsPage(ride, behind ? Pages.IDLE : nextStop(ride, now));
+        var stuck = stalled(t, a);
+        var ride = Trip.rides(t)[stuck >= 0 ? stuck : a.ride];
+        var page = new StopsPage(ride, stuck >= 0 ? Pages.IDLE : nextStop(ride, now));
         page.lines.add(new Line(Look.TITLE, format(Rez.Strings.StopsTitle, [ride.get("line") as String,
             Trip.firstStop(ride).get("n") as String, Trip.lastStop(ride).get("n") as String]), Look.MUTED));
         if (Trip.isCancelled(ride)) {
-            page.lines.add(new Line(Look.NOTE, text(Rez.Strings.RideCancelled), Look.RED));
-        }
-        if (behind) {
-            page.lines.add(new Line(Look.NOTE, text(Rez.Strings.Missed), Look.RED));
+            page.lines.add(new Line(Look.LIVE, text(Rez.Strings.RideCancelled), Look.RED));
+        } else if (stuck >= 0) {
+            var why = stuck == a.causeAt ? cancellation(ride, Trip.firstStop(ride)) : text(Rez.Strings.Missed);
+            page.lines.add(new Line(Look.LIVE, why != null ? why : text(Rez.Strings.Missed), Look.RED));
         }
         addTimetableOnly(page.lines, ride);
         return page;
@@ -214,8 +218,10 @@ module Pages {
     function change(t as Dictionary<String, Object?>, a as TripAt) as Array<Line> {
         var out = [] as Array<Line>;
         var transfers = Trip.transfers(t);
-        // A missed change stays the page's once the clock is past it: the trip goes no further.
-        var k = missedBehind(a) ? a.causeAt : a.transfer;
+        // Once the clock has reached the disruption, the page keeps to the change onto the ride the trip
+        // cannot get onto (the first change when that is the first ride): the trip goes no further.
+        var stuck = stalled(t, a);
+        var k = stuck >= 1 ? stuck - 1 : stuck == 0 ? 0 : a.transfer;
         if (transfers.size() == 0 || k < 0) {
             out.add(new Line(Look.SUB, text(transfers.size() == 0 ? Rez.Strings.NoChange : Rez.Strings.NoMoreChanges), Look.MUTED));
             return out;
@@ -225,7 +231,7 @@ module Pages {
         var m = x.get("marginMin") as Number;
         var before = rides[k];
         var after = k + 1 < rides.size() ? rides[k + 1] : null;
-        out.add(new Line(Look.NOTE, format(Rez.Strings.ChangeAt, [x.get("at") as String]), Look.MUTED));
+        out.add(new Line(Look.HEAD, format(Rez.Strings.ChangeAt, [x.get("at") as String]), Look.MUTED));
         out.add(new Line(Look.PLATFORMS, platforms(x), Look.WHITE));
         // A ride on either side cancelled, or not serving the change's stop, breaks it whatever the
         // margin.
@@ -269,10 +275,21 @@ module Pages {
         return Trip.isCancelled(stop) ? format(Rez.Strings.Skips, [line, stop.get("n") as String]) : null;
     }
 
-    // Whether the trip is disrupted by a missed change that the clock has passed: the ride in focus
-    // is one after it.
-    function missedBehind(a as TripAt) as Boolean {
-        return a.phase == Phase.DISRUPTED && a.cause == Phase.MISSED && a.ride > a.causeAt;
+    // The ride a Disrupted trip cannot get onto once the clock has reached the disruption, an index
+    // into its rides, or -1: after a missed change, or a ride that no longer serves its alighting stop,
+    // the ride after it, from that ride's arrival on; a cancelled ride, or one that no longer serves
+    // its boarding stop, that ride, from when it is in focus and the trip is not Before (at the change
+    // before it, or past its departure).
+    function stalled(t as Dictionary<String, Object?>, a as TripAt) as Number {
+        if (a.phase != Phase.DISRUPTED) {
+            return -1;
+        }
+        var rides = Trip.rides(t);
+        var c = a.causeAt;
+        if (a.cause == Phase.CANCELLED || (a.cause == Phase.SKIPPED && Trip.isCancelled(Trip.firstStop(rides[c])))) {
+            return a.ride >= c && a.clock != Phase.BEFORE ? c : -1;
+        }
+        return a.ride > c && c + 1 < rides.size() ? c + 1 : -1;
     }
 
     // ---- Every page ---------------------------------------------------------------------------------
@@ -384,7 +401,7 @@ module Pages {
 
     function addTimetableOnly(out as Array<Line>, ride as Dictionary<String, Object?>) as Void {
         if (!Trip.isLive(ride)) {
-            out.add(new Line(Look.NOTE, text(Rez.Strings.TimetableOnly), Look.MUTED));
+            out.add(new Line(Look.LIVE, text(Rez.Strings.TimetableOnly), Look.MUTED));
         }
     }
 

@@ -26,7 +26,11 @@ module Look {
         // The Change page's verdict, Holds, Tight or Missed, in its colour.
         WORD,
         // The Change page's minutes to spare.
-        MARGIN
+        MARGIN,
+        // As a NOTE, but kept when a page has no room for all its lines: the Change page's heading.
+        HEAD,
+        // As a NOTE, and kept too: what says how far to trust the times, "Timetable only", "Cancelled".
+        LIVE
     }
 
     // The colours, as the UX mock's dark palette. The screen is 16-bit: each is shown at its nearest.

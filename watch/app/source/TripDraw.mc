@@ -68,7 +68,8 @@ module TripDraw {
     function drawLines(dc as Graphics.Dc, size as Number, lines as Array<Line>, top as Number, bottom as Number) as Void {
         var space = (size * SPACE).toNumber();
         // Too tall for the band (a foot of several lines on the smallest screen): the hints go first,
-        // then the notes, the last of each kind first.
+        // then the notes, the last of each kind first; never a heading or a line about the data's
+        // trust (Look.HEAD, Look.LIVE).
         var kinds = [Look.HINT, Look.NOTE] as Array<Number>;
         for (var k = 0; k < kinds.size() && stackHeight(dc, size, lines, space) > bottom - top; k++) {
             for (var i = lines.size() - 1; i >= 0 && stackHeight(dc, size, lines, space) > bottom - top; i--) {

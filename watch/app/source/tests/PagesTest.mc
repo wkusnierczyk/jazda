@@ -61,7 +61,7 @@ module PagesTest {
     (:test)
     function theCountdownsEdges(logger as Logger) as Boolean {
         var t = fixture(Rez.JsonData.transfer);
-        Test.assertEqual(Pages.countdown(t, LEAVE - 3601 - 59), "Leave " + Home.clock(LEAVE));
+        Test.assertEqual(Pages.countdown(t, LEAVE - 3660), "Leave " + Home.when(LEAVE, LEAVE - 3660));
         Test.assertEqual(Pages.countdown(t, LEAVE - 3659), "Leave in 60 min");
         Test.assertEqual(Pages.countdown(t, LEAVE - 59), "Departs in 9 min");
         Test.assertEqual(Pages.countdown(t, LEAVE), "Departs in 9 min");
@@ -86,7 +86,7 @@ module PagesTest {
         var dep = 1773331500;
         Test.assertEqual(Pages.countdown(t, dep - 600), "Departs in 10 min");
         Test.assertEqual(Pages.countdown(t, dep - 3600), "Departs in 60 min");
-        Test.assertEqual(Pages.countdown(t, dep - 3660), "Departs " + Home.clock(dep));
+        Test.assertEqual(Pages.countdown(t, dep - 3660), "Departs " + Home.when(dep, dep - 3660));
         var u = fixture(Rez.JsonData.transfer);
         leg(u, 0).put("min", 0);
         return Pages.countdown(u, LEAVE - 600).equals("Departs in 19 min");
@@ -293,18 +293,55 @@ module PagesTest {
         return same(words(Pages.change(t, Phase.at(t, DEP1))), ["No more changes"], "after the last");
     }
 
-    // Past a missed change, Change keeps to it and Stops to the ride after it, none of whose stops is
-    // passed: the user is not on it.
+    // From the arrival at a missed change, Change keeps to it and Stops to the ride after it, none of
+    // whose stops is passed: the user is not on it; the bar stays full.
     (:test)
-    function aMissedChangeBehindTheClock(logger as Logger) as Boolean {
+    function aMissedChangeReached(logger as Logger) as Boolean {
         var t = fixture(Rez.JsonData.transfer);
         leg(t, 2).put("marginMin", -3);
+        var moments = [ARR0 + 60, DEP1 + 60] as Array<Number>;
+        for (var i = 0; i < moments.size(); i++) {
+            var now = moments[i];
+            var a = Phase.at(t, now);
+            same(words(Pages.change(t, a)), ["Change at Bergdorf", "Pl 4 → Pl 11", "Missed", "IC 41 arrives " + Home.clock(ARR0),
+                "RE 17 leaves " + Home.clock(DEP1)], "change " + i);
+            var p = Pages.stops(t, a, now);
+            same(words(p.lines), ["RE 17 · Bergdorf → Oberwil", "Missed"], "stops " + i);
+            Test.assertEqual(states(p).toString(), [Pages.AHEAD, Pages.AHEAD, Pages.AHEAD].toString());
+            Test.assertEqual(bar(t, now), 1000);
+        }
+        // Before the arrival, the ride under way is still the one before.
+        return Pages.stops(t, Phase.at(t, DEP0 + 60), DEP0 + 60).next == 1;
+    }
+
+    // A cancelled ride reached by the clock: Stops keeps to it, nothing passed; Change to the change
+    // onto it; the bar empty.
+    (:test)
+    function aCancelledRideReached(logger as Logger) as Boolean {
+        var t = fixture(Rez.JsonData.transfer);
+        leg(t, 3).put("cancelled", true);
         var a = Phase.at(t, DEP1 + 60);
-        same(words(Pages.change(t, a)), ["Change at Bergdorf", "Pl 4 → Pl 11", "Missed", "IC 41 arrives " + Home.clock(ARR0),
-            "RE 17 leaves " + Home.clock(DEP1)], "change");
         var p = Pages.stops(t, a, DEP1 + 60);
-        same(words(p.lines), ["RE 17 · Bergdorf → Oberwil", "Missed"], "stops");
-        return states(p).toString().equals([Pages.AHEAD, Pages.AHEAD, Pages.AHEAD].toString());
+        same(words(p.lines), ["RE 17 · Bergdorf → Oberwil", "Cancelled"], "stops");
+        Test.assertEqual(states(p).toString(), [Pages.AHEAD, Pages.AHEAD, Pages.AHEAD].toString());
+        same(words(Pages.change(t, a)), ["Change at Bergdorf", "Pl 4 → Pl 11", "Cancelled", "RE 17 cancelled"], "change");
+        Test.assertEqual(bar(t, DEP1 + 60), 0);
+        // The first ride cancelled: from its departure on.
+        var u = fixture(Rez.JsonData.transfer);
+        leg(u, 1).put("cancelled", true);
+        Test.assertEqual(Pages.stops(u, Phase.at(u, DEP0 - 60), DEP0 - 60).next, 0);
+        var q = Pages.stops(u, Phase.at(u, DEP1 + 60), DEP1 + 60);
+        same(words(q.lines), ["IC 41 · Lindenau → Bergdorf", "Cancelled"], "first ride");
+        return q.next == Pages.IDLE;
+    }
+
+    // A boarding stop no longer served, reached: Stops says so.
+    (:test)
+    function aSkippedBoardingStopReached(logger as Logger) as Boolean {
+        var t = fixture(Rez.JsonData.transfer);
+        ((leg(t, 3).get("stops") as Array<Dictionary<String, Object?>>)[0]).put("cancelled", true);
+        var p = Pages.stops(t, Phase.at(t, ARR0 + 60), ARR0 + 60);
+        return same(words(p.lines), ["RE 17 · Bergdorf → Oberwil", "RE 17 skips Bergdorf"], "skipped");
     }
 
     // A change into a cancelled ride, or at a stop no longer served, is broken whatever its margin.
@@ -317,8 +354,16 @@ module PagesTest {
         Test.assertEqual(lines[2].colour, Look.RED);
         var u = fixture(Rez.JsonData.transfer);
         ((leg(u, 3).get("stops") as Array<Dictionary<String, Object?>>)[0]).put("cancelled", true);
-        return same(words(Pages.change(u, Phase.at(u, LEAVE))), ["Change at Bergdorf", "Pl 4 → Pl 11", "Cancelled",
+        same(words(Pages.change(u, Phase.at(u, LEAVE))), ["Change at Bergdorf", "Pl 4 → Pl 11", "Cancelled",
             "RE 17 skips Bergdorf"], "boarding stop after");
+        var v = fixture(Rez.JsonData.transfer);
+        leg(v, 1).put("cancelled", true);
+        same(words(Pages.change(v, Phase.at(v, LEAVE))), ["Change at Bergdorf", "Pl 4 → Pl 11", "Cancelled",
+            "IC 41 cancelled"], "ride before");
+        var w = fixture(Rez.JsonData.transfer);
+        ((leg(w, 1).get("stops") as Array<Dictionary<String, Object?>>)[2]).put("cancelled", true);
+        return same(words(Pages.change(w, Phase.at(w, LEAVE))), ["Change at Bergdorf", "Pl 4 → Pl 11", "Cancelled",
+            "IC 41 skips Bergdorf"], "alighting stop before");
     }
 
     // A time not on today's date has its weekday; today's does not.
@@ -344,8 +389,9 @@ module PagesTest {
     // Stop names reach the titles in capitals, beyond ASCII too.
     (:test)
     function capitalsBeyondAscii(logger as Logger) as Boolean {
-        Test.assertEqual("Mühlegg".toUpper(), "MÜHLEGG");
-        return "Genève".toUpper().equals("GENÈVE");
+        var t = fixture(Rez.JsonData.transfer);
+        leg(t, 2).put("at", "Genève");
+        return nowPage(t, ARR0 + 60)[0].equals("CHANGING AT GENÈVE");
     }
 
     // ---- Status, age, pieces -----------------------------------------------------------------------
