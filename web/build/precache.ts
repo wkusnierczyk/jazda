@@ -4,8 +4,9 @@
  * `dist/sw.js` in place of `__JAZDA_PRECACHE__` (`src/sw/sw.ts`). A build whose files change gets a
  * new cache name, so a new worker, which installs them and deletes the old cache (`src/sw/logic.ts`).
  *
- * It also fails the build unless the written worker compiles as a classic script, which is how
- * `/sw.js` is registered: no `import`, `export` or `import.meta`.
+ * It also fails the build unless the worker is one self-contained classic script, which is how
+ * `/sw.js` is registered: its chunk loads no other chunk, statically or by `import()`, and exports
+ * nothing; and the written file compiles as a script, so no `import.meta` either.
  */
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -61,6 +62,20 @@ export function inject(source: string, precache: Precache): string {
   return parts.join(JSON.stringify(precache));
 }
 
+/** Throws unless the worker's chunk loads no other chunk, statically or by `import()`, and exports nothing. */
+export function assertSelfContained(chunk: {
+  imports: readonly string[];
+  dynamicImports: readonly string[];
+  exports: readonly string[];
+}): void {
+  const loads = [...chunk.imports, ...chunk.dynamicImports];
+  if (loads.length > 0 || chunk.exports.length > 0) {
+    throw new Error(
+      `${SW_FILE} must be one classic script: it loads [${loads.join(", ")}] and exports [${chunk.exports.join(", ")}]`,
+    );
+  }
+}
+
 /** Throws unless `source` compiles as a classic script; compiling runs none of it. */
 export function assertClassicScript(source: string): void {
   try {
@@ -83,6 +98,7 @@ export function precachePlugin(): Plugin {
     generateBundle(_options, bundle) {
       const sw = bundle[SW_FILE];
       if (sw?.type !== "chunk") this.error(`the build has no ${SW_FILE} chunk`);
+      assertSelfContained(sw);
     },
     writeBundle() {
       const files = listFiles(outDir).map((path) => ({ path, content: readFileSync(join(outDir, path)) }));

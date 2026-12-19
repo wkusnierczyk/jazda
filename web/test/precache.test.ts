@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { assertClassicScript, inject, listFiles, PLACEHOLDER, precached, precacheFor } from "../build/precache";
+import { assertClassicScript, assertSelfContained, inject, listFiles, PLACEHOLDER, precached, precacheFor } from "../build/precache";
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 
@@ -68,6 +68,27 @@ describe("assertClassicScript", () => {
     expect(() => {
       assertClassicScript(source);
     }).toThrow("must be a classic script");
+  });
+});
+
+describe("assertSelfContained", () => {
+  const none = { imports: [], dynamicImports: [], exports: [] };
+
+  it("passes a chunk that loads and exports nothing", () => {
+    expect(() => {
+      assertSelfContained(none);
+    }).not.toThrow();
+  });
+
+  // import() compiles in a classic script, so only the chunk's own lists catch it.
+  it.each([
+    { ...none, imports: ["assets/shared.js"] },
+    { ...none, dynamicImports: ["assets/lazy.js"] },
+    { ...none, exports: ["x"] },
+  ])("refuses %o", (chunk) => {
+    expect(() => {
+      assertSelfContained(chunk);
+    }).toThrow("must be one classic script");
   });
 });
 
