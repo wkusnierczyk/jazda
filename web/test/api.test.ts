@@ -123,6 +123,19 @@ describe("createApi", () => {
     expect((error as ApiError).message).toMatch(/^unreadable answer \(HTTP 200\): /);
   });
 
+  it("gives up on a call that does not answer in time, as status 0", async () => {
+    const fetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(init.signal?.reason as Error);
+        });
+      })) as typeof globalThis.fetch;
+    await expect(createApi({ baseUrl: "", fetch, timeoutMs: 10 }).health()).rejects.toMatchObject({
+      status: 0,
+      message: "no answer within 0.01 s",
+    });
+  });
+
   it("reports no answer as status 0", async () => {
     const fetch = (() => Promise.reject(new TypeError("Failed to fetch"))) as typeof globalThis.fetch;
     await expect(createApi({ baseUrl: "", fetch }).health()).rejects.toMatchObject({

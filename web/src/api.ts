@@ -4,7 +4,8 @@
  * JSON in and out; the device token, when there is one, in `Authorization: Bearer`, never in the
  * URL, since URLs end up in logs; no cookies and no HTTP cache, as the backend answers `no-store`.
  * Every failure is an `ApiError` with the status code, which is what a caller acts on
- * (`docs/api.md`, *Conventions*): `0` for no usable answer, which is no answer at all, or a
+ * (`docs/api.md`, *Conventions*): `0` for no usable answer, which is no answer at all (none
+ * within `REQUEST_TIMEOUT_MS` included, so a weak signal never leaves a call hanging), or a
  * success whose body is cut off or is not JSON (a captive portal's login page on a train's Wi-Fi
  * answers `200`), so that a success code never comes with a failure.
  */
@@ -31,6 +32,13 @@ export class ApiError extends Error {
 
 export type Method = "GET" | "POST" | "PUT" | "DELETE";
 
+/**
+ * How long a call may take, answer and body: longer than the backend's own wait on open data
+ * (`OJP_TIMEOUT_MS`, 10 s), so a slow trip search still arrives, short enough that a weak signal
+ * ends in an error the screen can show rather than a spinner for minutes.
+ */
+export const REQUEST_TIMEOUT_MS = 20_000;
+
 export interface ApiOptions {
   /** The backend's origin, or empty for the web app's own (`src/config.ts`). */
   baseUrl: string;
@@ -38,6 +46,8 @@ export interface ApiOptions {
   token?: () => string | undefined;
   /** For tests; the browser's `fetch` by default. */
   fetch?: typeof fetch;
+  /** For tests; `REQUEST_TIMEOUT_MS` by default. */
+  timeoutMs?: number;
 }
 
 export interface Api {
@@ -74,17 +84,32 @@ export function createApi(options: ApiOptions): Api {
     const headers = new Headers({ accept: "application/json" });
     const token = options.token?.();
     if (token !== undefined && token !== "") headers.set("authorization", `Bearer ${token}`);
-    const init: RequestInit = { method, headers, credentials: "omit", cache: "no-store" };
+    // One timer for the whole call, the answer and its body: an abort ends either.
+    const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
+    const abort = new AbortController();
+    const timer = setTimeout(() => {
+      abort.abort(new Error(`no answer within ${String(timeoutMs / 1000)} s`));
+    }, timeoutMs);
+    const init: RequestInit = { method, headers, credentials: "omit", cache: "no-store", signal: abort.signal };
     if (body !== undefined) {
       headers.set("content-type", "application/json");
       init.body = JSON.stringify(body);
     }
+    try {
+      return await call<T>(path, init, abort.signal);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
+  async function call<T>(path: string, init: RequestInit, signal: AbortSignal): Promise<T> {
     let response: Response;
     try {
       response = await doFetch(options.baseUrl + path, init);
     } catch (cause) {
-      throw new ApiError(0, cause instanceof Error ? cause.message : "no answer from the backend", undefined, {
+      // An abort rejects with the reason given to it: the timeout's message.
+      const reason: unknown = signal.aborted ? signal.reason : cause;
+      throw new ApiError(0, reason instanceof Error ? reason.message : "no answer from the backend", undefined, {
         cause,
       });
     }

@@ -140,6 +140,27 @@ describe("respond", () => {
     expect(caches.matchOptions).toEqual([{ ignoreVary: true }]);
   });
 
+  it("takes the cached shell over a server error", async () => {
+    const caches = await installed();
+    const answer = await respond("page", new Request(scope), caches.asStorage(), precache, scope, () =>
+      Promise.resolve(new Response("bad gateway", { status: 502 })),
+    );
+    expect(await answer.text()).toBe(`cached ${scope}`);
+  });
+
+  it("passes a server error on with nothing cached, and a client error always", async () => {
+    const empty = new FakeCaches();
+    const fromServer = await respond("page", new Request(scope), empty.asStorage(), precache, scope, () =>
+      Promise.resolve(new Response("bad gateway", { status: 502 })),
+    );
+    expect(fromServer.status).toBe(502);
+    const caches = await installed();
+    const notFound = await respond("page", new Request(`${scope}nowhere`), caches.asStorage(), precache, scope, () =>
+      Promise.resolve(new Response("not found", { status: 404 })),
+    );
+    expect(notFound.status).toBe(404);
+  });
+
   it("takes the cached shell when the network is slow", async () => {
     const caches = await installed();
     const answer = await respond(

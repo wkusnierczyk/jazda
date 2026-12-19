@@ -6,10 +6,12 @@
  *   under a name made from their contents; activation deletes the caches of older builds.
  * - **The backend is never touched**: `/api/...`, another origin, and anything but a GET go to the
  *   network as if there were no worker. The backend's answers are `no-store` and stay that way.
- * - **A page load** goes to the network first, so a new build shows at once, and falls back to the
- *   cached page, which is precached as `/` (`SHELL`), offline or when the network has not answered
- *   within `PAGE_TIMEOUT_MS`: on a train, a weak signal would otherwise leave a blank screen until
- *   the browser gives up.
+ * - **A page load** goes to the network first, so a new build shows as soon as it is served, and
+ *   falls back to this worker's cached page, precached as `/` (`SHELL`), offline, on a server error
+ *   (5xx: the host's error page would hide the shell, which says the backend does not answer), or
+ *   when the network has not answered within `PAGE_TIMEOUT_MS`: on a train, a weak signal would
+ *   otherwise leave a blank screen until the browser gives up. So on a slow network a page can
+ *   come from the build before, until the network answers on a later load.
  * - **A precached file** comes from the cache: its name carries its hash, or it is one of the few
  *   fixed files (the manifest, the icons) that the cache name changes with.
  */
@@ -85,8 +87,8 @@ export async function respond(
   });
   try {
     const first = await Promise.race([fromNetwork, late]);
-    if (first !== "late") return first;
-    // Slow: the cached page if there is one, else wait on.
+    // Slow, or a server error: the cached page if there is one, else wait on (or pass the error on).
+    if (first !== "late" && first.status < 500) return first;
     return (await shell()) ?? (await fromNetwork);
   } catch (error) {
     const cached = await shell();

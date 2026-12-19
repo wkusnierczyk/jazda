@@ -4,8 +4,9 @@
  * `build/precache.ts` checks) and registered by `src/register-sw.ts`. What it does is `logic.ts`.
  * Web push (0.2.0) adds its `push` and `notificationclick` handlers here.
  *
- * A new build's worker waits until no window of the old one is open, then takes over: pages load
- * from the network first, so a waiting worker never holds back a new build's page.
+ * A new build's worker waits until no window of the old one is open, then takes over. Pages load
+ * from the network first, so a waiting worker holds back a new build's page only when the network
+ * is slow or failing and the active worker serves its own cached page (`logic.ts`).
  */
 import { activate, install, type Precache, respond, route } from "./logic";
 
