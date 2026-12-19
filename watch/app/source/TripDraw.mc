@@ -14,7 +14,7 @@ module TripDraw {
     const TOP = 0.13;
     const GAP = 0.02;
     // The foot's last line ends here.
-    const FOOT_BOTTOM = 0.89;
+    const FOOT_BOTTOM = 0.87;
     // The space between two lines, and around a bar.
     const SPACE = 0.012;
     const BAR_AROUND = 0.018;
@@ -67,11 +67,20 @@ module TripDraw {
     // A page of lines, stacked and centred in the band from top to bottom.
     function drawLines(dc as Graphics.Dc, size as Number, lines as Array<Line>, top as Number, bottom as Number) as Void {
         var space = (size * SPACE).toNumber();
+        // Too tall for the band (a foot of several lines on the smallest screen): the hints go first,
+        // then the notes, the last of each kind first.
+        var kinds = [Look.HINT, Look.NOTE] as Array<Number>;
+        for (var k = 0; k < kinds.size() && stackHeight(dc, size, lines, space) > bottom - top; k++) {
+            for (var i = lines.size() - 1; i >= 0 && stackHeight(dc, size, lines, space) > bottom - top; i--) {
+                if (lines[i].kind == kinds[k]) {
+                    lines.remove(lines[i]);
+                }
+            }
+        }
         var heights = [] as Array<Number>;
         var total = 0;
         for (var i = 0; i < lines.size(); i++) {
-            var h = lines[i].kind == Look.BAR ? (size * (BAR_THICK + 2 * BAR_AROUND)).toNumber()
-                : dc.getFontHeight(Look.font(lines[i].kind));
+            var h = lineHeight(dc, size, lines[i]);
             heights.add(h);
             total += h + (i > 0 ? space : 0);
         }
@@ -85,6 +94,19 @@ module TripDraw {
             }
             y += heights[i] + space;
         }
+    }
+
+    // The height of a stack of lines, with space between them.
+    function stackHeight(dc as Graphics.Dc, size as Number, lines as Array<Line>, space as Number) as Number {
+        var total = 0;
+        for (var i = 0; i < lines.size(); i++) {
+            total += lineHeight(dc, size, lines[i]) + (i > 0 ? space : 0);
+        }
+        return total;
+    }
+
+    function lineHeight(dc as Graphics.Dc, size as Number, l as Line) as Number {
+        return l.kind == Look.BAR ? (size * (BAR_THICK + 2 * BAR_AROUND)).toNumber() : dc.getFontHeight(Look.font(l.kind));
     }
 
     // The ride's progress: a track, and over it the part travelled in the line's colour.
@@ -115,7 +137,7 @@ module TripDraw {
         }
         var row = dc.getFontHeight(Look.ROW_FONT) + space;
         var capacity = (bottom - top - titles) / row;
-        var first = Pages.window(p.count, p.next, capacity);
+        var first = Pages.window(p.count, p.next == Pages.IDLE ? 0 : p.next, capacity);
         var shown = p.count - first;
         if (shown > capacity) {
             shown = capacity > 0 ? capacity : 0;
@@ -212,12 +234,20 @@ module TripDraw {
             dc.drawText(size / 2, y, f, fit(words, f, w, fh), Graphics.TEXT_JUSTIFY_CENTER);
             return;
         }
-        var arrow = fh * 3 / 5;
-        var gap = fh / 6;
+        var arrow = fh * 7 / 10;
+        var gap = fh / 10;
         var room = w - arrow;
         if (measure(dc, left, right, true, f) > w) {
-            left = fit(left, f, room / 2, fh);
-            right = fit(right, f, room / 2, fh);
+            // The shorter side whole if it fits in half, the other cut to what is left.
+            var wl0 = dc.getTextWidthInPixels(left, f);
+            var wr0 = dc.getTextWidthInPixels(right, f);
+            if (wl0 <= wr0) {
+                left = fit(left, f, wl0 <= room / 2 ? wl0 : room / 2, fh);
+                right = fit(right, f, room - dc.getTextWidthInPixels(left, f), fh);
+            } else {
+                right = fit(right, f, wr0 <= room / 2 ? wr0 : room / 2, fh);
+                left = fit(left, f, room - dc.getTextWidthInPixels(right, f), fh);
+            }
         }
         var wl = dc.getTextWidthInPixels(left, f);
         var wr = dc.getTextWidthInPixels(right, f);
@@ -233,7 +263,7 @@ module TripDraw {
             as Number {
         var w = dc.getTextWidthInPixels(left, f);
         if (arrow) {
-            w += dc.getTextWidthInPixels(right, f) + dc.getFontHeight(f) * 3 / 5;
+            w += dc.getTextWidthInPixels(right, f) + dc.getFontHeight(f) * 7 / 10;
         }
         return w;
     }

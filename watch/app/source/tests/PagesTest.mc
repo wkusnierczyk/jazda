@@ -62,6 +62,7 @@ module PagesTest {
     function theCountdownsEdges(logger as Logger) as Boolean {
         var t = fixture(Rez.JsonData.transfer);
         Test.assertEqual(Pages.countdown(t, LEAVE - 3601 - 59), "Leave " + Home.clock(LEAVE));
+        Test.assertEqual(Pages.countdown(t, LEAVE - 3659), "Leave in 60 min");
         Test.assertEqual(Pages.countdown(t, LEAVE - 59), "Departs in 9 min");
         Test.assertEqual(Pages.countdown(t, LEAVE), "Departs in 9 min");
         Test.assertEqual(Pages.countdown(t, DEP0 - 60), "Departs in 1 min");
@@ -292,6 +293,61 @@ module PagesTest {
         return same(words(Pages.change(t, Phase.at(t, DEP1))), ["No more changes"], "after the last");
     }
 
+    // Past a missed change, Change keeps to it and Stops to the ride after it, none of whose stops is
+    // passed: the user is not on it.
+    (:test)
+    function aMissedChangeBehindTheClock(logger as Logger) as Boolean {
+        var t = fixture(Rez.JsonData.transfer);
+        leg(t, 2).put("marginMin", -3);
+        var a = Phase.at(t, DEP1 + 60);
+        same(words(Pages.change(t, a)), ["Change at Bergdorf", "Pl 4 → Pl 11", "Missed", "IC 41 arrives " + Home.clock(ARR0),
+            "RE 17 leaves " + Home.clock(DEP1)], "change");
+        var p = Pages.stops(t, a, DEP1 + 60);
+        same(words(p.lines), ["RE 17 · Bergdorf → Oberwil", "Missed"], "stops");
+        return states(p).toString().equals([Pages.AHEAD, Pages.AHEAD, Pages.AHEAD].toString());
+    }
+
+    // A change into a cancelled ride, or at a stop no longer served, is broken whatever its margin.
+    (:test)
+    function aChangeBrokenByACancellation(logger as Logger) as Boolean {
+        var t = fixture(Rez.JsonData.transfer);
+        leg(t, 3).put("cancelled", true);
+        var lines = Pages.change(t, Phase.at(t, LEAVE));
+        same(words(lines), ["Change at Bergdorf", "Pl 4 → Pl 11", "Cancelled", "RE 17 cancelled"], "ride after");
+        Test.assertEqual(lines[2].colour, Look.RED);
+        var u = fixture(Rez.JsonData.transfer);
+        ((leg(u, 3).get("stops") as Array<Dictionary<String, Object?>>)[0]).put("cancelled", true);
+        return same(words(Pages.change(u, Phase.at(u, LEAVE))), ["Change at Bergdorf", "Pl 4 → Pl 11", "Cancelled",
+            "RE 17 skips Bergdorf"], "boarding stop after");
+    }
+
+    // A time not on today's date has its weekday; today's does not.
+    (:test)
+    function anotherDayHasItsWeekday(logger as Logger) as Boolean {
+        Test.assertEqual(Home.when(DEP0, DEP0 - 60), Home.clock(DEP0));
+        var later = Home.when(DEP0, DEP0 - 2 * 86400);
+        Test.assertMessage(later.length() > 6 && Home.clock(DEP0).equals(later.substring(later.length() - 5, null)),
+            "two days ahead: " + later);
+        var u = fixture(Rez.JsonData.no_live_data);
+        var dep = 1773331500;
+        return Pages.countdown(u, dep - 2 * 86400).equals("Departs " + Home.when(dep, dep - 2 * 86400));
+    }
+
+    // The trip is ended at Fetcher's next wake, up to 30 s after GRACE: never "in 0 min" meanwhile.
+    (:test)
+    function removedInIsNeverZero(logger as Logger) as Boolean {
+        var t = fixture(Rez.JsonData.transfer);
+        var w = nowPage(t, ARR1 + Trip.GRACE + 20);
+        return w[w.size() - 1].equals("Trip removed in 1 min");
+    }
+
+    // Stop names reach the titles in capitals, beyond ASCII too.
+    (:test)
+    function capitalsBeyondAscii(logger as Logger) as Boolean {
+        Test.assertEqual("Mühlegg".toUpper(), "MÜHLEGG");
+        return "Genève".toUpper().equals("GENÈVE");
+    }
+
     // ---- Status, age, pieces -----------------------------------------------------------------------
 
     // IC 41 leaves 2 minutes late: amber before and riding; RE 17 on time: green; a tight change ahead:
@@ -300,6 +356,7 @@ module PagesTest {
     function theStatusColour(logger as Logger) as Boolean {
         var t = fixture(Rez.JsonData.transfer);
         Test.assertEqual(status(t, LEAVE), Look.AMBER);
+        Test.assertEqual(status(t, DEP0 + 60), Look.AMBER);
         Test.assertEqual(status(t, DEP1 + 60), Look.GREEN);
         Test.assertEqual(status(t, ARR1), Look.GREEN);
         var d = fixture(Rez.JsonData.direct);
@@ -319,11 +376,14 @@ module PagesTest {
     (:test)
     function theAgeLine(logger as Logger) as Boolean {
         var plain = Pages.age(1000, 1000 + 125, Age.PLAIN, false);
-        Test.assertEqual(plain.words, "Data 2 min old");
-        Test.assertEqual(plain.colour, Look.MUTED);
+        Test.assertEqual(plain.size(), 1);
+        Test.assertEqual(plain[0].words, "Data 2 min old");
+        Test.assertEqual(plain[0].colour, Look.MUTED);
         var old = Pages.age(1000, 1000 + 725, Age.AMBER, true);
-        Test.assertEqual(old.words, "Data 12 min old · Offline");
-        return old.colour == Look.AMBER;
+        Test.assertEqual(old.size(), 2);
+        Test.assertEqual(old[0].words, "Offline");
+        Test.assertEqual(old[1].words, "Data 12 min old");
+        return old[0].colour == Look.AMBER && old[1].colour == Look.AMBER;
     }
 
     (:test)

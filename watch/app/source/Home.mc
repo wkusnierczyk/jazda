@@ -70,11 +70,13 @@ class HomeView extends WatchUi.View {
         var index = s != null ? s.index : null;
         _trip = trip != null && index != null;
         if (s != null && trip != null && index != null) {
-            var foot = [Pages.age(index.get("fetchedAt") as Number, now, s.ageState(now), s.offline)] as Array<Line>;
+            // The notices above, the age last: the lowest line is the narrowest, and the age short.
+            var foot = [] as Array<Line>;
             var more = notices(s, now, true);
             for (var i = 0; i < more.size(); i++) {
                 foot.add(new Line(Look.HINT, more[i], Look.MUTED));
             }
+            foot.addAll(Pages.age(index.get("fetchedAt") as Number, now, s.ageState(now), s.offline));
             TripDraw.page(dc, _page, trip, Phase.at(trip, now), now, foot);
             return;
         }
@@ -257,6 +259,17 @@ module Home {
     function clock(t as Number) as String {
         var info = Gregorian.info(new Time.Moment(t), Time.FORMAT_SHORT);
         return hhmm(info.hour as Number, info.min as Number);
+    }
+
+    // A time of day, with its weekday before it when it is not on now's day, by the watch's clock:
+    // "07:35", or "Tue 07:35".
+    function when(t as Number, now as Number) as String {
+        var at = Gregorian.info(new Time.Moment(t), Time.FORMAT_MEDIUM);
+        var today = Gregorian.info(new Time.Moment(now), Time.FORMAT_SHORT);
+        var day = Gregorian.info(new Time.Moment(t), Time.FORMAT_SHORT);
+        var same = day.year == today.year && day.month == today.month && day.day == today.day;
+        var clock = hhmm(at.hour as Number, at.min as Number);
+        return same ? clock : (at.day_of_week as String) + " " + clock;
     }
 
     function hhmm(hour as Number, min as Number) as String {

@@ -23,6 +23,9 @@ module Pages {
         DROPPED
     }
 
+    // StopsPage.next when no stop is passed or next: the ride is not under way.
+    const IDLE = -2;
+
     // A change holds with this many minutes to spare or more; with fewer, but none short, it is tight.
     const HOLDS = 2;
 
@@ -116,7 +119,9 @@ module Pages {
             out.add(new Line(Look.BAR, "", colour).filled(1000));
             addTimetableOnly(out, last);
             var left = Trip.GRACE - (now - arr);
-            out.add(new Line(Look.HINT, format(Rez.Strings.RemovedIn, [(left + 59) / 60]), Look.MUTED));
+            // At least 1: the trip is ended at Fetcher's next wake, up to 30 s after GRACE.
+            var mins = (left + 59) / 60;
+            out.add(new Line(Look.HINT, format(Rez.Strings.RemovedIn, [mins > 1 ? mins : 1]), Look.MUTED));
         }
         return out;
     }
@@ -124,7 +129,8 @@ module Pages {
     // Before the first departure (docs/architecture.md, The leave-in countdown): from the planned walk,
     // when the trip starts with one of more than 0 minutes, the time to leave (its departure less the
     // walk, rounded down to the minute); then the departure. Each in whole minutes, rounded down, so
-    // never "Leave in 0 min"; past 60 minutes, the time instead of a count.
+    // never "Leave in 0 min"; past 60 minutes, the time instead of a count, with the weekday when it is
+    // not today.
     function countdown(t as Dictionary<String, Object?>, now as Number) as String {
         var dep = Trip.expected(Trip.firstStop(Trip.rides(t)[0]), "dep");
         var walk = Trip.walkFirst(t);
@@ -133,7 +139,7 @@ module Pages {
             var leaveAt = floorTo(dep - min * 60, 60);
             var leaveIn = floorTo(leaveAt - now, 60) / 60;
             if (leaveIn > 60) {
-                return format(Rez.Strings.LeaveAt, [Home.clock(leaveAt)]);
+                return format(Rez.Strings.LeaveAt, [Home.when(leaveAt, now)]);
             }
             if (leaveIn >= 1) {
                 return format(Rez.Strings.LeaveIn, [leaveIn]);
@@ -141,7 +147,7 @@ module Pages {
         }
         var departsIn = floorTo(dep - now, 60) / 60;
         if (departsIn > 60) {
-            return format(Rez.Strings.DepartsAt, [Home.clock(dep)]);
+            return format(Rez.Strings.DepartsAt, [Home.when(dep, now)]);
         }
         if (departsIn >= 1) {
             return format(Rez.Strings.DepartsIn, [departsIn]);
@@ -154,13 +160,19 @@ module Pages {
     // The Stops page: the ride in focus, its line and ends as the title, "Cancelled" or "Timetable
     // only" when so, and its stops, each made a row only when drawn (StopsPage.row), so that a long
     // ride costs only the rows that fit.
+    // Once the clock is past a missed change, the rides after it are not under way: the page keeps to
+    // the ride after the change, marked missed, with none of its stops passed or next.
     function stops(t as Dictionary<String, Object?>, a as TripAt, now as Number) as StopsPage {
-        var ride = Trip.rides(t)[a.ride];
-        var page = new StopsPage(ride, nextStop(ride, now));
+        var behind = missedBehind(a);
+        var ride = Trip.rides(t)[behind ? a.causeAt + 1 : a.ride];
+        var page = new StopsPage(ride, behind ? Pages.IDLE : nextStop(ride, now));
         page.lines.add(new Line(Look.TITLE, format(Rez.Strings.StopsTitle, [ride.get("line") as String,
             Trip.firstStop(ride).get("n") as String, Trip.lastStop(ride).get("n") as String]), Look.MUTED));
         if (Trip.isCancelled(ride)) {
             page.lines.add(new Line(Look.NOTE, text(Rez.Strings.RideCancelled), Look.RED));
+        }
+        if (behind) {
+            page.lines.add(new Line(Look.NOTE, text(Rez.Strings.Missed), Look.RED));
         }
         addTimetableOnly(page.lines, ride);
         return page;
@@ -202,18 +214,32 @@ module Pages {
     function change(t as Dictionary<String, Object?>, a as TripAt) as Array<Line> {
         var out = [] as Array<Line>;
         var transfers = Trip.transfers(t);
-        if (transfers.size() == 0 || a.transfer < 0) {
+        // A missed change stays the page's once the clock is past it: the trip goes no further.
+        var k = missedBehind(a) ? a.causeAt : a.transfer;
+        if (transfers.size() == 0 || k < 0) {
             out.add(new Line(Look.SUB, text(transfers.size() == 0 ? Rez.Strings.NoChange : Rez.Strings.NoMoreChanges), Look.MUTED));
             return out;
         }
         var rides = Trip.rides(t);
-        var x = transfers[a.transfer];
+        var x = transfers[k];
         var m = x.get("marginMin") as Number;
+        var before = rides[k];
+        var after = k + 1 < rides.size() ? rides[k + 1] : null;
         out.add(new Line(Look.NOTE, format(Rez.Strings.ChangeAt, [x.get("at") as String]), Look.MUTED));
         out.add(new Line(Look.PLATFORMS, platforms(x), Look.WHITE));
+        // A ride on either side cancelled, or not serving the change's stop, breaks it whatever the
+        // margin.
+        var broken = cancellation(before, Trip.lastStop(before));
+        if (broken == null && after != null) {
+            broken = cancellation(after, Trip.firstStop(after));
+        }
+        if (broken != null) {
+            out.add(new Line(Look.WORD, text(Rez.Strings.RideCancelled), Look.RED));
+            out.add(new Line(Look.MARGIN, broken, Look.SOFT));
+            return out;
+        }
         out.add(new Line(Look.WORD, text(m >= HOLDS ? Rez.Strings.Holds : m >= 0 ? Rez.Strings.Tight : Rez.Strings.Missed),
             m >= HOLDS ? Look.GREEN : m >= 0 ? Look.AMBER : Look.RED));
-        var after = a.transfer + 1 < rides.size() ? rides[a.transfer + 1] : null;
         if (m >= 0) {
             out.add(new Line(Look.MARGIN, format(Rez.Strings.Spare, [m]), Look.SOFT));
             var held = x.get("heldPct");
@@ -221,7 +247,6 @@ module Pages {
                 out.add(new Line(Look.NOTE, format(Rez.Strings.Held, [held]), Look.MUTED));
             }
         } else {
-            var before = rides[a.transfer];
             out.add(new Line(Look.MARGIN, format(Rez.Strings.ArrivesAt, [before.get("line") as String,
                 Home.clock(Trip.expected(Trip.lastStop(before), "arr"))]), Look.SOFT));
             if (after != null) {
@@ -233,6 +258,21 @@ module Pages {
             addTimetableOnly(out, after);
         }
         return out;
+    }
+
+    // What breaks a change at ride's stop: "RE 17 cancelled", "IC 41 skips Bergdorf", or null.
+    function cancellation(ride as Dictionary<String, Object?>, stop as Dictionary<String, Object?>) as String? {
+        var line = ride.get("line") as String;
+        if (Trip.isCancelled(ride)) {
+            return format(Rez.Strings.Cancelled, [line]);
+        }
+        return Trip.isCancelled(stop) ? format(Rez.Strings.Skips, [line, stop.get("n") as String]) : null;
+    }
+
+    // Whether the trip is disrupted by a missed change that the clock has passed: the ride in focus
+    // is one after it.
+    function missedBehind(a as TripAt) as Boolean {
+        return a.phase == Phase.DISRUPTED && a.cause == Phase.MISSED && a.ride > a.causeAt;
     }
 
     // ---- Every page ---------------------------------------------------------------------------------
@@ -264,14 +304,17 @@ module Pages {
         return Look.GREEN;
     }
 
-    // The data's age at the foot of every page, the clock less fetchedAt in whole minutes, with
-    // "Offline" beside it while no connection is up; its colour from Age (amber once it counts as old).
-    function age(fetchedAt as Number, now as Number, ageState as Number, offline as Boolean) as Line {
-        var words = format(Rez.Strings.Age, [Home.ageMinutes(now, fetchedAt)]);
+    // The foot's last lines: "Offline" while no connection is up, then the data's age, the clock less
+    // fetchedAt in whole minutes, both in the age's colour from Age (amber once it counts as old). On
+    // lines of their own, since the foot's last line is the narrowest and the font the smallest.
+    function age(fetchedAt as Number, now as Number, ageState as Number, offline as Boolean) as Array<Line> {
+        var colour = ageState == Age.AMBER ? Look.AMBER : Look.MUTED;
+        var out = [] as Array<Line>;
         if (offline) {
-            words = join([words, text(Rez.Strings.StatusOffline)]);
+            out.add(new Line(Look.HINT, text(Rez.Strings.StatusOffline), colour));
         }
-        return new Line(Look.HINT, words, ageState == Age.AMBER ? Look.AMBER : Look.MUTED);
+        out.add(new Line(Look.HINT, format(Rez.Strings.Age, [Home.ageMinutes(now, fetchedAt)]), colour));
+        return out;
     }
 
     // ---- Pieces -------------------------------------------------------------------------------------
@@ -408,7 +451,7 @@ class StopRow {
 }
 
 // The Stops page: its title and notes, the ride whose stops it lists, how many, and the next one's
-// index (-1 for none).
+// index (-1 once all are passed, Pages.IDLE when the ride is not under way).
 class StopsPage {
 
     var lines as Array<Line> = [] as Array<Line>;
@@ -426,7 +469,7 @@ class StopsPage {
     // the others), and passed, next, ahead or no longer served.
     function row(i as Number) as StopRow {
         var s = (ride.get("stops") as Array<Dictionary<String, Object?>>)[i];
-        var state = Trip.isCancelled(s) ? Pages.DROPPED : i == next ? Pages.NEXT
+        var state = Trip.isCancelled(s) ? Pages.DROPPED : next == Pages.IDLE ? Pages.AHEAD : i == next ? Pages.NEXT
             : i < next || next < 0 ? Pages.PASSED : Pages.AHEAD;
         return new StopRow(s.get("n") as String, Home.clock(Trip.expected(s, i == 0 ? "dep" : "arr")), state);
     }
