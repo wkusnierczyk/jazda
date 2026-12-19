@@ -4,8 +4,9 @@
  * JSON in and out; the device token, when there is one, in `Authorization: Bearer`, never in the
  * URL, since URLs end up in logs; no cookies and no HTTP cache, as the backend answers `no-store`.
  * Every failure is an `ApiError` with the status code, which is what a caller acts on
- * (`docs/api.md`, *Conventions*): `0` for no answer at all, and the answer's own status when its
- * body is cut off or is not JSON.
+ * (`docs/api.md`, *Conventions*): `0` for no usable answer, which is no answer at all, or a
+ * success whose body is cut off or is not JSON (a captive portal's login page on a train's Wi-Fi
+ * answers `200`), so that a success code never comes with a failure.
  */
 
 /** The body of `GET /api/health`, as the backend writes it. */
@@ -15,7 +16,7 @@ export interface Health {
 }
 
 export class ApiError extends Error {
-  /** The HTTP status, or 0 when no answer came (offline, DNS, a refused connection). */
+  /** The HTTP status, or 0 for no usable answer: none (offline, DNS, refused), or an unreadable success. */
   readonly status: number;
   /** Seconds to wait, from `retry-after` on a `429` or a `503`; undefined when not given. */
   readonly retryAfter: number | undefined;
@@ -95,8 +96,8 @@ export function createApi(options: ApiOptions): Api {
       return (await response.json()) as T;
     } catch (cause) {
       throw new ApiError(
-        response.status,
-        `unreadable answer: ${cause instanceof Error ? cause.message : "not JSON"}`,
+        0,
+        `unreadable answer (HTTP ${String(response.status)}): ${cause instanceof Error ? cause.message : "not JSON"}`,
         undefined,
         { cause },
       );

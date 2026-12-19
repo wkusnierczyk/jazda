@@ -98,16 +98,16 @@ describe("createApi", () => {
     });
   });
 
-  it("turns a body that is not JSON into an ApiError with the answer's status", async () => {
+  it("turns a success whose body is not JSON, a captive portal's page, into status 0", async () => {
     const { fetch } = fakeFetch(() => new Response("<html>", { status: 200 }));
     const error: unknown = await createApi({ baseUrl: "", fetch })
       .health()
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiError);
-    expect(error).toMatchObject({ status: 200 });
+    expect(error).toMatchObject({ status: 0 });
   });
 
-  it("turns a body cut off midway into an ApiError with the answer's status", async () => {
+  it("turns a body cut off midway into status 0", async () => {
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new TextEncoder().encode('{"status":'));
@@ -119,8 +119,8 @@ describe("createApi", () => {
       .health()
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiError);
-    expect(error).toMatchObject({ status: 200 });
-    expect((error as ApiError).message).toMatch(/^unreadable answer: /);
+    expect(error).toMatchObject({ status: 0 });
+    expect((error as ApiError).message).toMatch(/^unreadable answer \(HTTP 200\): /);
   });
 
   it("reports no answer as status 0", async () => {

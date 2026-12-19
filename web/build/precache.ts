@@ -10,7 +10,7 @@
  */
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { Script } from "node:vm";
 import type { Plugin } from "vite";
 import { CACHE_PREFIX, type Precache, SHELL, SHELL_FILE } from "../src/sw/shared.ts";
@@ -93,7 +93,7 @@ export function precachePlugin(): Plugin {
     name: "jazda-precache",
     apply: "build",
     configResolved(config) {
-      outDir = join(config.root, config.build.outDir);
+      outDir = resolve(config.root, config.build.outDir);
     },
     generateBundle(_options, bundle) {
       const sw = bundle[SW_FILE];

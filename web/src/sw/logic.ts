@@ -7,7 +7,9 @@
  * - **The backend is never touched**: `/api/...`, another origin, and anything but a GET go to the
  *   network as if there were no worker. The backend's answers are `no-store` and stay that way.
  * - **A page load** goes to the network first, so a new build shows at once, and falls back to the
- *   cached page offline, which is precached as `/` (`SHELL`).
+ *   cached page, which is precached as `/` (`SHELL`), offline or when the network has not answered
+ *   within `PAGE_TIMEOUT_MS`: on a train, a weak signal would otherwise leave a blank screen until
+ *   the browser gives up.
  * - **A precached file** comes from the cache: its name carries its hash, or it is one of the few
  *   fixed files (the manifest, the icons) that the cache name changes with.
  */
@@ -23,7 +25,9 @@ export type Route = "network" | "page" | "precached";
 
 export async function install(caches: CacheStorage, precache: Precache, scope: string): Promise<void> {
   const cache = await caches.open(precache.cache);
-  await cache.addAll(precache.files.map((file) => new URL(file, scope).href));
+  // cache: "reload", past the HTTP cache: the files without a hash in their name (the page, the
+  // manifest, the icons) must be this build's, whatever caching headers the host gives them.
+  await cache.addAll(precache.files.map((file) => new Request(new URL(file, scope), { cache: "reload" })));
 }
 
 export async function activate(caches: CacheStorage, precache: Precache): Promise<void> {
@@ -53,6 +57,9 @@ export function route(request: RequestLike, precache: Precache, scope: string): 
  */
 const MATCH: CacheQueryOptions = { ignoreVary: true };
 
+/** How long a page load waits for the network before it takes the cached page. */
+export const PAGE_TIMEOUT_MS = 3000;
+
 /** The answer for a request `route` sent to `page` or `precached`. */
 export async function respond(
   kind: Exclude<Route, "network">,
@@ -61,16 +68,31 @@ export async function respond(
   precache: Precache,
   scope: string,
   network: (request: Request) => Promise<Response>,
+  timeoutMs = PAGE_TIMEOUT_MS,
 ): Promise<Response> {
   const cache = await caches.open(precache.cache);
-  if (kind === "page") {
-    try {
-      return await network(request);
-    } catch (error) {
-      const shell = await cache.match(new URL(SHELL, scope).href, MATCH);
-      if (shell !== undefined) return shell;
-      throw error;
-    }
+  if (kind === "precached") return (await cache.match(request.url, MATCH)) ?? network(request);
+
+  const shell = () => cache.match(new URL(SHELL, scope).href, MATCH);
+  const fromNetwork = network(request);
+  // A network failure after the cached page was taken is nobody's to handle.
+  fromNetwork.catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"late">((resolve) => {
+    timer = setTimeout(() => {
+      resolve("late");
+    }, timeoutMs);
+  });
+  try {
+    const first = await Promise.race([fromNetwork, late]);
+    if (first !== "late") return first;
+    // Slow: the cached page if there is one, else wait on.
+    return (await shell()) ?? (await fromNetwork);
+  } catch (error) {
+    const cached = await shell();
+    if (cached !== undefined) return cached;
+    throw error;
+  } finally {
+    clearTimeout(timer);
   }
-  return (await cache.match(request.url, MATCH)) ?? network(request);
 }

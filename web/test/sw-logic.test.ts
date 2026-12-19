@@ -1,3 +1,5 @@
+// @vitest-environment node
+// Node.js, not happy-dom: the worker has no page, and happy-dom's Request drops the cache mode.
 import { describe, expect, it } from "vitest";
 import { activate, install, type Precache, type RequestLike, respond, route } from "../src/sw/logic";
 
@@ -11,6 +13,8 @@ const precache: Precache = {
 class FakeCaches {
   readonly stores = new Map<string, Map<string, Response>>();
   added: string[] = [];
+  /** The `cache` mode of every request added, which must skip the HTTP cache. */
+  addedModes: RequestCache[] = [];
   /** The options of every match, which must ignore Vary (logic.ts, MATCH). */
   matchOptions: (CacheQueryOptions | undefined)[] = [];
 
@@ -22,9 +26,12 @@ class FakeCaches {
     }
     const entries = store;
     const cache = {
-      addAll: (urls: string[]) => {
-        this.added.push(...urls);
-        for (const url of urls) entries.set(url, new Response(`cached ${url}`));
+      addAll: (requests: Request[]) => {
+        for (const request of requests) {
+          this.added.push(request.url);
+          this.addedModes.push(request.cache);
+          entries.set(request.url, new Response(`cached ${request.url}`));
+        }
         return Promise.resolve();
       },
       match: (request: RequestInfo | URL, options?: CacheQueryOptions) => {
@@ -94,6 +101,7 @@ describe("install and activate", () => {
     const caches = new FakeCaches();
     await install(caches.asStorage(), precache, scope);
     expect([...caches.stores.keys()]).toEqual([precache.cache]);
+    expect(caches.addedModes).toEqual(precache.files.map(() => "reload"));
     expect(caches.added).toEqual([scope, `${scope}assets/index-abc123.js`, `${scope}manifest.webmanifest`, `${scope}icons/icon-192.png`]);
   });
 
@@ -130,6 +138,39 @@ describe("respond", () => {
     // The root, not /index.html, which a host may answer with a redirect (src/sw/shared.ts, SHELL).
     expect(await answer.text()).toBe(`cached ${scope}`);
     expect(caches.matchOptions).toEqual([{ ignoreVary: true }]);
+  });
+
+  it("takes the cached shell when the network is slow", async () => {
+    const caches = await installed();
+    const answer = await respond(
+      "page",
+      new Request(scope),
+      caches.asStorage(),
+      precache,
+      scope,
+      () => new Promise<Response>(() => undefined),
+      10,
+    );
+    expect(await answer.text()).toBe(`cached ${scope}`);
+  });
+
+  it("waits on a slow network with nothing cached", async () => {
+    const caches = new FakeCaches();
+    const answer = await respond(
+      "page",
+      new Request(scope),
+      caches.asStorage(),
+      precache,
+      scope,
+      () =>
+        new Promise<Response>((resolve) => {
+          setTimeout(() => {
+            resolve(new Response("late but fresh"));
+          }, 30);
+        }),
+      10,
+    );
+    expect(await answer.text()).toBe("late but fresh");
   });
 
   it("fails a page load offline with nothing cached", async () => {
